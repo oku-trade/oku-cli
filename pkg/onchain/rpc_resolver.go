@@ -5,20 +5,23 @@ import (
 	"os"
 	"strconv"
 	"sync"
+
+	"github.com/gfx-labs/chain-config/dist/networks"
 )
 
 // RPCSource says where an effective RPC URL came from.
 type RPCSource string
 
 const (
-	RPCSourceEnv    RPCSource = "env"
-	RPCSourceConfig RPCSource = "config"
+	RPCSourceEnv     RPCSource = "env"
+	RPCSourceConfig  RPCSource = "config"
+	RPCSourceDefault RPCSource = "default"
 )
 
 // RPCResolver is the single owner of chain RPC lookup. OKU_RPC_URL_<CHAINID>
-// wins, then the config file's rpc_urls, else ErrNoRPC. The oku-hosted or
-// public default is deliberately absent. The config is loaded at most once,
-// and only when the environment has no answer.
+// wins, then the config file's rpc_urls, then the chain-config package's
+// default public RPC for the chain, else ErrNoRPC. The config is loaded at
+// most once, and only when the environment has no answer.
 type RPCResolver struct {
 	getenv func(string) string
 	load   func() (map[string]string, error)
@@ -60,6 +63,9 @@ func (r *RPCResolver) Lookup(chain uint64) (string, RPCSource, error) {
 	if v := cfg[strconv.FormatUint(chain, 10)]; v != "" {
 		return v, RPCSourceConfig, nil
 	}
+	if v := DefaultRPCURL(chain); v != "" {
+		return v, RPCSourceDefault, nil
+	}
 	return "", "", fmt.Errorf("%w %d: set %s or run oku rpc set %d <url>", ErrNoRPC, chain, envRPCName(chain), chain)
 }
 
@@ -67,4 +73,13 @@ func (r *RPCResolver) Lookup(chain uint64) (string, RPCSource, error) {
 func (r *RPCResolver) URL(chain uint64) (string, error) {
 	u, _, err := r.Lookup(chain)
 	return u, err
+}
+
+// DefaultRPCURL returns the chain-config default RPC for an EVM chain, or "".
+func DefaultRPCURL(chain uint64) string {
+	n, err := networks.NetworkByNumber(chain)
+	if err != nil || n == nil || !n.IsEVM() {
+		return ""
+	}
+	return n.DefaultRPCURL()
 }

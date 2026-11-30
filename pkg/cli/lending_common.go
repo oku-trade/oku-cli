@@ -64,7 +64,7 @@ func parseLendingTarget(e *env) (lendingTarget, error) {
 
 func lendingTargetFlags() []urfave.Flag {
 	return []urfave.Flag{
-		&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>)"},
+		&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it)"},
 		&urfave.StringFlag{Name: "protocol", Value: protoMorpho, Usage: "morpho or euler"},
 	}
 }

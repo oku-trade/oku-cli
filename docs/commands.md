@@ -89,7 +89,7 @@ List Morpho or Euler borrow markets with LLTV, rates and liquidity (read-only)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--loan-token` | only markets lending this token (address) | `` |
 | `--collateral-token` | only markets taking this collateral (address) | `` |
@@ -103,7 +103,7 @@ List the agent's borrow positions with LTV, health factor and liquidation price 
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 
 ## `oku borrow prepare`
@@ -114,7 +114,7 @@ Prepare supply/borrow or repay/withdraw on a market, refused above the max LTV (
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--market` | Morpho market id | `` |
 | `--collateral-vault` | Euler collateral vault | `` |
@@ -403,7 +403,7 @@ List the agent's earn vault positions (read-only)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 
 ## `oku earn prepare`
@@ -414,7 +414,7 @@ Prepare a vault deposit or withdrawal (never signs)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--vault` | vault address (required) | `` |
 | `--deposit` | asset amount to deposit | `` |
@@ -462,7 +462,7 @@ List Morpho or Euler earn vaults with APY and TVL (read-only)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--asset` | only vaults of this asset (token address) | `` |
 | `--limit` | maximum vaults to show, highest net APY first | `25` |
@@ -485,7 +485,7 @@ Prepare an atomic leverage increase or decrease to a target leverage or LTV (nev
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--market` | Morpho market id | `` |
 | `--collateral-vault` | Euler collateral vault | `` |
@@ -510,7 +510,7 @@ Prepare a leveraged loop: deposit, flash borrow, swap to collateral, supply, in 
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--market` | Morpho market id | `` |
 | `--collateral-vault` | Euler collateral vault | `` |
@@ -566,7 +566,7 @@ Prepare closing a loop: repay all debt from collateral sold in the same transact
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 8453 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID, e.g. 8453 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--protocol` | morpho or euler | `morpho` |
 | `--market` | Morpho market id | `` |
 | `--collateral-vault` | Euler collateral vault | `` |
@@ -591,7 +591,7 @@ Prepare removing all liquidity and fees and burning the position NFT (never sign
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token-id` | position NFT token ID | `` |
 | `--slippage-bps` | maximum price slippage in basis points, 0-500 (web app default 50) | `50` |
@@ -605,7 +605,7 @@ Prepare collecting a position's uncollected fees (never signs)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token-id` | position NFT token ID | `` |
 | `--intent-id` | optional idempotency ID | `` |
@@ -618,7 +618,7 @@ Prepare removing a percent of a position's liquidity, collecting the tokens and 
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token-id` | position NFT token ID | `` |
 | `--percent` | percent of the position's liquidity to remove, above 0 up to 100 | `` |
@@ -633,7 +633,7 @@ Prepare adding liquidity to a position (never signs)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token-id` | position NFT token ID | `` |
 | `--amount` | decimal amount of --amount-token to deposit, or max/all; the other side is derived at the current price | `` |
@@ -650,7 +650,7 @@ List the agent's Uniswap v3/v4 positions on a chain (read-only)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | v3 or v4 (default both) | `` |
 | `--token-id` | comma-separated v4 token IDs to include when Oku portfolio data is unavailable | `` |
 
@@ -662,7 +662,7 @@ Prepare a new Uniswap v3/v4 position (never signs)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token0` | pool token address, unambiguous symbol, or native (either order) | `` |
 | `--token1` | the other pool token | `` |
@@ -689,7 +689,7 @@ Read a Uniswap v3/v4 pool: price, tick, liquidity (read-only)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token0` | pool token address, unambiguous symbol, or native (either order) | `` |
 | `--token1` | the other pool token | `` |
@@ -705,7 +705,7 @@ Read one Uniswap v3/v4 position: range, amounts, uncollected fees (read-only)
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>) | `` |
+| `--chain` | EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--version` | Uniswap version: v3 or v4 | `v3` |
 | `--token-id` | position NFT token ID | `` |
 
@@ -1052,7 +1052,7 @@ Prepare an agent EVM transfer
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--chain` | EVM chain ID, e.g. 42161 (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>; no built-in RPC) | `` |
+| `--chain` | EVM chain ID, e.g. 42161 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it) | `` |
 | `--token` | ERC-20 contract address or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact decimal amount or max/all | `` |
 | `--gas-reserve` | override estimated native gas reserve in native units for max/all | `` |

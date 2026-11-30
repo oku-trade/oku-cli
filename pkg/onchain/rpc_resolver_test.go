@@ -23,8 +23,11 @@ func TestRPCResolverPrecedence(t *testing.T) {
 		t.Fatalf("config fallback: %q %q %v", u, src, err)
 	}
 	_, _, _ = r.Lookup(324)
-	_, err := r.URL(42161)
-	if !errors.Is(err, ErrNoRPC) || !strings.Contains(err.Error(), "OKU_RPC_URL_42161") || !strings.Contains(err.Error(), "oku rpc set 42161") {
+	if u, src, err := r.Lookup(42161); err != nil || u == "" || src != RPCSourceDefault {
+		t.Fatalf("chain-config default fallback: %q %q %v", u, src, err)
+	}
+	_, err := r.URL(999999999)
+	if !errors.Is(err, ErrNoRPC) || !strings.Contains(err.Error(), "OKU_RPC_URL_999999999") || !strings.Contains(err.Error(), "oku rpc set 999999999") {
 		t.Fatalf("missing RPC must name both ways: %v", err)
 	}
 	if loads != 1 {

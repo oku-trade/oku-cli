@@ -169,13 +169,13 @@ func TestSendPrepareAcceptsZeroAddressAsNative(t *testing.T) {
 }
 
 // One chain without an RPC endpoint is reported under errors and skipped;
-// the other chains are still read. Blast (81457) is deprecated in chain-config,
+// the other chains are still read. Chain 999999999 is unknown to chain-config,
 // so it has no default endpoint.
 func TestWalletBalancesSkipsUnreadableChain(t *testing.T) {
 	h := newHarness(t)
 	h.enroll()
 	h.rpcURL = nativeRPC(t, "0xa4b1")
-	r := h.run("wallet", "balances", "--chains", "42161,81457", "--json")
+	r := h.run("wallet", "balances", "--chains", "42161,999999999", "--json")
 	if r.code != 0 {
 		t.Fatalf("balances: %s %s", r.stdout, r.stderr)
 	}
@@ -184,10 +184,10 @@ func TestWalletBalancesSkipsUnreadableChain(t *testing.T) {
 		t.Fatalf("readable chain missing: %s", r.stdout)
 	}
 	errs, _ := r.data()["errors"].([]any)
-	if len(errs) != 1 || errs[0].(map[string]any)["chain"] != "eip155:81457" || errs[0].(map[string]any)["code"] != "NO_RPC" {
+	if len(errs) != 1 || errs[0].(map[string]any)["chain"] != "eip155:999999999" || errs[0].(map[string]any)["code"] != "NO_RPC" {
 		t.Fatalf("unreadable chain not reported: %s", r.stdout)
 	}
-	if r := h.run("wallet", "balances", "--chain", "81457", "--json"); r.code == 0 {
+	if r := h.run("wallet", "balances", "--chain", "999999999", "--json"); r.code == 0 {
 		t.Fatalf("all chains failing must be an error: %s", r.stdout)
 	}
 }

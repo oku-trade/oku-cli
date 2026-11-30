@@ -23,7 +23,7 @@ const lpListLimit = 50
 
 func lpChainFlags() []urfave.Flag {
 	return []urfave.Flag{
-		&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>)"},
+		&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it)"},
 		&urfave.StringFlag{Name: "version", Value: "v3", Usage: "Uniswap version: v3 or v4"},
 	}
 }
@@ -44,7 +44,7 @@ func lpPositionFlags() []urfave.Flag {
 
 func lpListFlags() []urfave.Flag {
 	return []urfave.Flag{
-		&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID (needs a chain RPC: oku rpc set or OKU_RPC_URL_<id>)"},
+		&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it)"},
 		&urfave.StringFlag{Name: "version", Usage: "v3 or v4 (default both)"},
 		&urfave.StringFlag{Name: "token-id", Usage: "comma-separated v4 token IDs to include when Oku portfolio data is unavailable"},
 	}
