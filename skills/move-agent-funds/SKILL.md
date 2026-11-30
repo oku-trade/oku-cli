@@ -45,6 +45,15 @@ Submitting signs and broadcasts with Privy. The user's concrete action and amoun
 
 `INSUFFICIENT_GAS`, `INSUFFICIENT_BALANCE`, or `REJECTED` with **nothing broadcast** closes the intent: correct the problem and prepare a new one. `REJECTED: no eligible route` lists per-route reasons in `error.details.routes`; with `retryable: true` (the CLI already re-quoted once), wait 30-60s and quote and prepare once more before skipping, and include those reasons when reporting. On `OUTCOME_UNKNOWN`, **never retry submit or prepare a replacement**. Run `oku swap status --intent ID --json` (for a batch, this locates it by nonce and confirms its receipt), or `oku swap reconcile --intent ID --tx-hash TX_HASH --json` only with an independently recovered hash; use the corresponding `send` or `deposit` status for those intents. An unresolved intent blocks new onchain intents for the agent on that chain only. Other chains remain available; a confirmed bridge source no longer gates its source chain. MCP exposes submit and reconcile only with `--allow-mutations`. Privy wallet spending permissions are independent of Hyperliquid agent trading limits.
 
+### "Account has unresolved submission" on an onchain submit
+
+This gate lives in the **local journal on the machine running oku**, never on the Oku backend, so nobody at Oku needs to clear it. The error names the blocking intent, its kind and state, and gives `error.details.next_command` (for example `oku swap status --intent ID --profile P`). `oku doctor --json` lists every blocking onchain intent under `onchain_journal`. `oku orders reconcile`, `oku orders abandon` and `oku orders intents` cover **only Hyperliquid** and cannot see or clear onchain intents: do not use them here.
+
+1. Run `details.next_command` (the blocking intent's `<kind> status`). With a recorded hash, it reads the receipt and marks the intent `confirmed` or `failed` (a revert such as "Transaction too old" is `failed`), which releases the chain.
+2. If it stays unresolved with no hash, find the agent wallet's transaction for that intent on the chain's block explorer and run `oku <kind> reconcile --intent ID --tx-hash TX_HASH --json`, then status again.
+3. If no transaction exists and you cannot prove nothing was broadcast, stop and report the intent ID, kind, state and chain to the user. Never edit the journal or prepare a replacement yourself.
+4. After it resolves, quote and prepare fresh: the old quote has likely expired.
+
 ## Swap exit orders (take-profit, stop-loss, trailing stop)
 
 ```sh

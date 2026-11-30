@@ -581,7 +581,7 @@ func (a *App) cmdLPSubmit(e *env) (*result, error) {
 	} else {
 		if err = j.BeginOnchain(r.ID, r.Digest, w.agent); err != nil {
 			if errors.Is(err, journal.ErrUnresolved) {
-				return nil, output.Wrap(output.CodeOutcomeUnknown, err, "reconcile the blocking onchain intent")
+				return nil, onchainBlocked(err)
 			}
 			return nil, output.Wrap(output.CodeIntentState, err, "starting onchain intent")
 		}

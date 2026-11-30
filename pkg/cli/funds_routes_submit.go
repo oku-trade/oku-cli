@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -205,6 +206,9 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 		return nil, output.Wrap(output.CodeIntentState, err, "binding verified execution")
 	}
 	if err = j.BeginOnchain(r.ID, finalDigest, w.agent); err != nil {
+		if errors.Is(err, journal.ErrUnresolved) {
+			return nil, onchainBlocked(err)
+		}
 		return nil, output.Wrap(output.CodeIntentState, err, "starting onchain intent")
 	}
 	executing := r.OnchainIntent

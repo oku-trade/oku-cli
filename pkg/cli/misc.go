@@ -129,12 +129,25 @@ func (a *App) cmdDoctor(e *env) (*result, error) {
 			}
 			if j, err := journal.Open(p.Name); err == nil {
 				un, err := j.Unresolved()
+				onchainUn, oerr := j.UnresolvedOnchain()
 				j.Close()
 				switch {
 				case err != nil:
 					add("journal", false, err.Error())
 				default:
 					add("journal", len(un) == 0, fmt.Sprintf("%d unresolved intent(s)", len(un)))
+				}
+				switch {
+				case oerr != nil:
+					add("onchain_journal", false, oerr.Error())
+				case len(onchainUn) == 0:
+					add("onchain_journal", true, "0 unresolved onchain intent(s)")
+				default:
+					parts := make([]string, 0, len(onchainUn))
+					for _, b := range onchainUn {
+						parts = append(parts, fmt.Sprintf("chain %d blocked by %s intent %s (%s): run 'oku %s status --intent %s --profile %s'", b.Chain, b.Kind, b.ID, b.State, onchainCommand(b.Kind), b.ID, b.Profile))
+					}
+					add("onchain_journal", false, fmt.Sprintf("%d unresolved onchain intent(s), local journal gate, not the backend; %s", len(onchainUn), strings.Join(parts, "; ")))
 				}
 			}
 		}

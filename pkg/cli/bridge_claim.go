@@ -186,6 +186,9 @@ func (a *App) claimBridgeIntent(e *env, id string) (*result, error) {
 		return nil, output.Wrap(output.CodeIntentConflict, err, "creating claim intent")
 	}
 	if err = j.BeginOnchain(record.ID, record.Digest, w.agent); err != nil {
+		if errors.Is(err, journal.ErrUnresolved) {
+			return nil, onchainBlocked(err)
+		}
 		return nil, output.Wrap(output.CodeIntentState, err, "starting claim")
 	}
 	execCtx, execCancel := context.WithTimeout(e.ctx, onchainExecBudget)

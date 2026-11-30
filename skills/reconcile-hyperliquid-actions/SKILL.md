@@ -27,6 +27,8 @@ oku orders status --profile <p> --intent <id> --json
 
 ## Resolve with Oku
 
+These commands cover **only Hyperliquid** intents. An onchain swap, send, bridge, deposit, LP, lending or Merkl intent blocking a chain (`account has unresolved submission` on an onchain submit) is not visible here: use the error's `details.next_command` and the move-agent-funds skill.
+
 ```sh
 oku orders reconcile --profile <p> --json
 ```

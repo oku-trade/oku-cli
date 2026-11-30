@@ -231,6 +231,9 @@ func (a *App) submitSignedIntent(e *env, kind string, record *journal.OnchainRec
 		return nil, fmt.Errorf("binding intent approvals: %w", err)
 	}
 	if err = j.BeginOnchain(record.ID, digest, record.Sender); err != nil {
+		if errors.Is(err, journal.ErrUnresolved) {
+			return nil, onchainBlocked(err)
+		}
 		return nil, fmt.Errorf("starting intent: %w", err)
 	}
 	if len(templates) > 0 {

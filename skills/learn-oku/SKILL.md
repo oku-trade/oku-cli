@@ -34,7 +34,7 @@ Everything above is read-only. All but `doctor` work offline.
 
 ## Exit codes and errors
 
-The error object has `code`, `message`, `retryable` and sometimes `execution_state` and `details.hint`. Honor `retryable`. Exit 3 is authentication: stop and hand off to the user (see ensure-hyperliquid-authentication). Exit 6 / `OUTCOME_UNKNOWN` is not proof of failure: never resubmit. For Hyperliquid actions see reconcile-hyperliquid-actions; for onchain funds see move-agent-funds (`swap status` can locate a batch by nonce). Exit 7 (rejected or conflict) is never retried automatically; an onchain `REJECTED` explicitly stating nothing was broadcast closes its intent and permits a new prepare, subject to the original authorization and preview review.
+The error object has `code`, `message`, `retryable` and sometimes `execution_state` and `details.hint`. Honor `retryable`. Exit 3 is authentication: stop and hand off to the user (see ensure-hyperliquid-authentication). Exit 6 / `OUTCOME_UNKNOWN` is not proof of failure: never resubmit. For Hyperliquid actions see reconcile-hyperliquid-actions; for onchain funds see move-agent-funds (`swap status` can locate a batch by nonce). An onchain `account has unresolved submission` is a gate in this machine's local journal, not the backend; `orders reconcile`/`orders abandon` cannot clear it, so run its `details.next_command`. Exit 7 (rejected or conflict) is never retried automatically; an onchain `REJECTED` explicitly stating nothing was broadcast closes its intent and permits a new prepare, subject to the original authorization and preview review.
 
 ## Pick the task skill
 

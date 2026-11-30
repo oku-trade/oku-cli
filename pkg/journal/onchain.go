@@ -300,6 +300,37 @@ func (j *Journal) SetOnchainBatch(id, state string, b Batch) error {
 	return nil
 }
 
+// OnchainBlockedError names the unresolved onchain intent that holds the
+// agent-and-chain gate. It lives in the local journal, never on the backend.
+type OnchainBlockedError struct {
+	Profile, ID, Kind, State string
+	Chain                    uint64
+}
+
+func (e *OnchainBlockedError) Error() string {
+	return fmt.Sprintf("%s: onchain %s intent %s (state %s, chain %d, profile %s)", ErrUnresolved, e.Kind, e.ID, e.State, e.Chain, e.Profile)
+}
+func (e *OnchainBlockedError) Unwrap() error { return ErrUnresolved }
+
+// UnresolvedOnchain lists every onchain intent that holds an agent-and-chain
+// gate (sending, sent or unknown), across all profiles in this journal.
+func (j *Journal) UnresolvedOnchain() ([]OnchainBlockedError, error) {
+	rows, err := j.db.Query(`SELECT profile,intent_id,kind,state,chain_id FROM onchain_intents WHERE state IN ('sending','sent','unknown') ORDER BY chain_id,created_at,intent_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OnchainBlockedError{}
+	for rows.Next() {
+		var b OnchainBlockedError
+		if err = rows.Scan(&b.Profile, &b.ID, &b.Kind, &b.State, &b.Chain); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
 // BeginOnchain atomically checks the agent-and-chain unresolved gate and marks the intent
 // sending before any network call. A sending intent must never be replayed.
 func (j *Journal) BeginOnchain(id, digest, agent string) error {
@@ -317,10 +348,10 @@ func (j *Journal) BeginOnchain(id, digest, agent string) error {
 	if stored != digest || !strings.EqualFold(sender, agent) || current != "prepared" {
 		return ErrConflict
 	}
-	var blocked string
-	err = tx.QueryRow(`SELECT intent_id FROM onchain_intents WHERE agent=? AND chain_id=? AND state IN ('sending','sent','unknown') AND NOT(profile=? AND intent_id=?) LIMIT 1`, strings.ToLower(agent), chain, j.binding.Profile, id).Scan(&blocked)
+	blocked := &OnchainBlockedError{Chain: chain}
+	err = tx.QueryRow(`SELECT profile,intent_id,kind,state FROM onchain_intents WHERE agent=? AND chain_id=? AND state IN ('sending','sent','unknown') AND NOT(profile=? AND intent_id=?) LIMIT 1`, strings.ToLower(agent), chain, j.binding.Profile, id).Scan(&blocked.Profile, &blocked.ID, &blocked.Kind, &blocked.State)
 	if err == nil {
-		return fmt.Errorf("%w: onchain intent %s", ErrUnresolved, blocked)
+		return blocked
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
