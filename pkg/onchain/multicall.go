@@ -82,6 +82,11 @@ func (r HTTPRPC) aggregate(ctx context.Context, chain uint64, calls []multicallI
 	if err = r.call(ctx, chain, "eth_call", []any{map[string]string{"to": multicall3, "data": "0x" + hex.EncodeToString(payload)}, "latest"}, &encoded); err != nil {
 		return nil, err
 	}
+	if strings.TrimPrefix(encoded, "0x") == "" {
+		// No Multicall3 deployed on this chain (an eth_call to an address
+		// without code returns empty data). Fall back to one eth_call per read.
+		return r.directCalls(ctx, chain, calls)
+	}
 	result, err := hex.DecodeString(strings.TrimPrefix(encoded, "0x"))
 	if err != nil {
 		return nil, err
@@ -95,6 +100,27 @@ func (r HTTPRPC) aggregate(ctx context.Context, chain uint64, calls []multicallI
 		return nil, fmt.Errorf("multicall returned %d values for %d calls", len(*rows), len(calls))
 	}
 	return *rows, nil
+}
+
+// directCalls performs each read as its own eth_call. A call that reverts is
+// reported as unsuccessful, matching aggregate3 allowFailure semantics.
+func (r HTTPRPC) directCalls(ctx context.Context, chain uint64, calls []multicallInput) ([]multicallOutput, error) {
+	out := make([]multicallOutput, len(calls))
+	for i, c := range calls {
+		var encoded string
+		if err := r.call(ctx, chain, "eth_call", []any{map[string]string{"to": c.Target.Hex(), "data": "0x" + hex.EncodeToString(c.CallData)}, "latest"}, &encoded); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		data, err := hex.DecodeString(strings.TrimPrefix(encoded, "0x"))
+		if err != nil {
+			continue
+		}
+		out[i] = multicallOutput{Success: true, ReturnData: data}
+	}
+	return out, nil
 }
 
 func (r HTTPRPC) TokenDetails(ctx context.Context, chain uint64, wallet string, tokens []string) ([]TokenMetadata, error) {
