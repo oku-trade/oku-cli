@@ -21,8 +21,8 @@ The user's instruction to consolidate **the identified assets into the specified
 | `--slippage-bps` above the CLI default of 50 | Stop and ask |
 | Bridge route differs from the planned route | Stop and ask |
 | `intent_based: true` | Stop and ask; normally quote/prepare with `--no-intent` |
-| Any submit or claim error | Stop that chain and investigate |
-| `OUTCOME_UNKNOWN` | Stop that chain, run status, **never retry blindly** |
+| Any submit or claim error | Hold that chain's next submit and investigate; resume the chain once resolved (see Resume rule) |
+| `OUTCOME_UNKNOWN` | Hold that chain, run status, **never retry blindly**; resume the chain once status resolves (see Resume rule) |
 | Bridge `refunded`, `failed` or `expired` | Report and stop; never re-bridge automatically |
 | Selling native gas below the reserve | Stop and ask |
 
@@ -33,6 +33,10 @@ Only losses count: a negative `loss_bps` (quote priced above input) is not a hig
 **Evaluate guardrails on prepare output `valuation`, not `swap quote`.** Quotes are unauthenticated and priced at an anonymous fee tier; under $25 that can mean a flat $0.25 fee taken from input. Prepare is authenticated and uses the agent's actual tier, possibly free or volume-priced. Its `valuation.oku_fee_usd` is the applicable fee. Raw `price_impact` includes the Oku fee, whereas `market_impact` excludes it. Oracle USD fields (`in_usd`, `out_usd`, `gas_usd`, `fees_usd`, `price_impact`, `oku_fee_usd`, `market_impact`) guide guardrails, not executable amounts. Rank comparable target output by **amount**, not oracle USD. Always compare the prepared chain, token, amount, recipient, route, min-out, fees and slippage against the authorized plan before submit.
 
 There is **one in-flight intent per agent and chain**. Chains may run in parallel, but each stays serial. Never prepare a replacement for an unresolved intent; an `OUTCOME_UNKNOWN` blocks only its chain until resolved. Intents expire roughly three minutes after prepare, so submit the exact digest promptly or requote and reprepare if definitively expired. A confirmed bridge source releases its source-chain journal gate. If submit fails with `account has unresolved submission`, that gate is in the local oku journal, not the Oku backend, and `orders reconcile`/`orders abandon` (Hyperliquid only) cannot clear it. Run the error's `details.next_command`, then follow move-agent-funds "Account has unresolved submission" before retrying that chain. Continue other chains meanwhile.
+
+**A guardrail pause applies to one token, not the chain.** A token held back by price impact, loss, dust or a non-retryable `REJECTED` is skipped and recorded; the worker continues with the next token and still runs Phase B for the intermediate C it accumulated. Only an unresolved intent (`OUTCOME_UNKNOWN`, `sending`, `sent`) or a gas shortfall holds a chain, and only until it is resolved.
+
+**Resume rule.** A held chain is not finished. As soon as its blocking intent resolves (status `confirmed` or `failed`), gas arrives, or a rate limit clears, rerun that chain from Phase A against live balances: attempt every source token not yet sold, then bridge. Never end the run, or move on to sending funds elsewhere, while any chain has untried source tokens or an unbridged intermediate balance without reporting it as such. Transient errors (`RATE_LIMITED`, `UPSTREAM_ERROR`, `retryable: true`) get a backoff and retry, not a chain stop.
 
 ## 1. Identify holdings and read live balances
 
@@ -87,7 +91,7 @@ oku swap submit --intent ID --digest SHA --json
 oku swap status --intent ID --json  # on ambiguity
 ```
 
-Prepare binds the RPC-resolved `amount` (`amount_source: max`) to the digest. Check `valuation` and every guardrail, then submit promptly. For `REJECTED: no eligible route` with `retryable: true` (CLI already requoted once), wait 30-60 seconds, re-quote and prepare once more before skipping. If `retryable: false`, skip. Report per-route reasons from `error.details.routes`. Skip and report fee-on-transfer or rebasing tokens after one min-out failure. On chains without Privy 7702 batching, approval and swap may be sequential (`execution_mode: sequential`); if approval succeeds but swap does not, `status` gives `next_step`, and resubmitting the **same** intent resumes only the remaining step. An unknown outcome still requires status or reconcile first, never a blind resend.
+Prepare binds the RPC-resolved `amount` (`amount_source: max`) to the digest. Check `valuation` and every guardrail, then submit promptly. For `REJECTED: no eligible route` with `retryable: true` (CLI already requoted once), wait 30-60 seconds, re-quote and prepare once more before skipping. If `retryable: false`, skip. Report per-route reasons from `error.details.routes`. Skip and report fee-on-transfer or rebasing tokens after one min-out failure. Classify every failure by `error.code` and `error.details`, never by substring-matching `error.message` (a Privy `transaction_broadcast_failure` is not a min-out failure). On chains without Privy 7702 batching, approval and swap may be sequential (`execution_mode: sequential`); if approval succeeds but swap does not, `status` gives `next_step`, and resubmitting the **same** intent resumes only the remaining step. An unknown outcome still requires status or reconcile first, never a blind resend.
 
 ### Phase B: bridges, as each chain becomes ready
 
@@ -113,6 +117,8 @@ oku bridge claim --ready --json
 `claim --ready` attempts every `claim_required` transfer, one at a time per destination chain, does not double-claim, and reports per-intent results while continuing past failures. Report `refunded`, `failed` or `expired` without automatically re-bridging. `OUTCOME_UNKNOWN` on a claim gates only its destination chain. Later use `oku bridge claim --intent ID --json` to confirm status; it does not resend. Circle Standard can take roughly 15-20 minutes. Stop polling when `status --all` is empty or only user-paused bridges remain.
 
 ## 4. Verify and report
+
+**Completion audit (required before any final report).** For every source chain, re-read live balances of **every** source asset and every intermediate C candidate (`oku wallet balances --tokens-file manifest.csv --json` plus `--stables` for each source chain), not only target chains. Classify each nonzero remaining row as exactly one of: `held_by_guardrail` (with loss/impact), `dust`, `untried` (never prepared), `failed` (with error), `intermediate_not_bridged`, `no_route`, `unread`, or `gas_reserve`. Any `untried` or `intermediate_not_bridged` row means the sweep is **incomplete**: resume that chain (Resume rule) or report it prominently as incomplete with its amount. Do not describe leftovers as "paused tokens" in aggregate; give the per-class USD total so the user can see where value remains.
 
 ```sh
 oku wallet balances --chains TARGET_CHAIN_IDS --stables --json

@@ -51,7 +51,7 @@ This gate lives in the **local journal on the machine running oku**, never on th
 
 1. Run `details.next_command` (the blocking intent's `<kind> status`). With a recorded hash, it reads the receipt and marks the intent `confirmed` or `failed` (a revert such as "Transaction too old" is `failed`), which releases the chain.
 2. If it stays unresolved with no hash, find the agent wallet's transaction for that intent on the chain's block explorer and run `oku <kind> reconcile --intent ID --tx-hash TX_HASH --json`, then status again.
-3. If no transaction exists and you cannot prove nothing was broadcast, stop and report the intent ID, kind, state and chain to the user. Never edit the journal or prepare a replacement yourself.
+3. If no transaction exists for the remaining step (for example the approval confirmed but the swap was never sent), run `oku <kind> abandon --intent ID --json`. It closes the intent as `failed` only after the quote has been expired for 15 minutes, every recorded hash has a final receipt and the agent has no pending transaction on that chain; otherwise it refuses and you stop and report the intent ID, kind, state and chain to the user. Never edit the journal by hand or prepare a replacement before it resolves.
 4. After it resolves, quote and prepare fresh: the old quote has likely expired.
 
 ## Swap exit orders (take-profit, stop-loss, trailing stop)

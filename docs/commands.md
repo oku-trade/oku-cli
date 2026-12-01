@@ -160,6 +160,16 @@ Submit a verified borrow intent
 | `--intent` | intent id from 'borrow prepare prepare' (required) | `` |
 | `--digest` | intent digest from 'borrow prepare prepare' (required) | `` |
 
+## `oku bridge abandon`
+
+Close an unresolved bridge whose source step the chain proves was never broadcast
+
+### Options
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--intent` | unresolved intent ID whose remaining step was never broadcast | `` |
+
 ## `oku bridge claim`
 
 Claim a bridge transfer or all ready transfers with --ready
@@ -1044,6 +1054,16 @@ Upgrade this binary from the latest GitHub release (--check to only compare)
 | `--version` | install this release tag (vX.Y.Z) instead of the latest; allows downgrades | `` |
 | `--force` | reinstall even if already on that version (does not override package-manager refusal) | `false` |
 
+## `oku send abandon`
+
+Close an unresolved transfer the chain proves was never broadcast
+
+### Options
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--intent` | unresolved intent ID whose remaining step was never broadcast | `` |
+
 ## `oku send prepare`
 
 Prepare an agent EVM transfer
@@ -1118,6 +1138,16 @@ Remove installed skills that match the bundled version
 | `--target` | agent: jcode, claude or codex | `` |
 | `--dir` | explicit skills directory (overrides --target) | `` |
 | `--force` | overwrite or remove files that differ from the bundled version | `false` |
+
+## `oku swap abandon`
+
+Close an unresolved swap whose remaining step the chain proves was never broadcast
+
+### Options
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--intent` | unresolved intent ID whose remaining step was never broadcast | `` |
 
 ## `oku swap orders cancel`
 
