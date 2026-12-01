@@ -13,6 +13,18 @@ import (
 // (approve plus route call in a 7702 batch).
 const routeGasLimit = 800_000
 
+// protocolNativeFloor is native balance a chain forbids spending below, in
+// wei. Monad reverts any 7702-delegated account's transaction that leaves
+// under 10 MON ("reserve balance violation"); Privy agent wallets are
+// delegated, so max must keep it.
+func protocolNativeFloor(chain uint64) *big.Int {
+	switch chain {
+	case 143:
+		return new(big.Int).Mul(big.NewInt(10), big.NewInt(1e18))
+	}
+	return big.NewInt(0)
+}
+
 func isMaxAmount(s string) bool { return strings.EqualFold(s, "max") || strings.EqualFold(s, "all") }
 
 // resolveMaxAmount reads the latest chain state, not indexed holdings. A native
@@ -72,9 +84,17 @@ func (a *App) resolveMaxAmount(e *env, chain uint64, token, wallet string, decim
 			}
 		}
 		raw.Sub(raw, units)
+		raw.Sub(raw, protocolNativeFloor(chain))
+		if keep := strings.TrimSpace(str(e, "keep")); keep != "" {
+			kept, kerr := parseNonnegativeUnits(keep, 18)
+			if kerr != nil {
+				return "", nil, output.Wrap(output.CodeInvalidDecimal, kerr, "keep")
+			}
+			raw.Sub(raw, kept)
+		}
 	}
 	if raw.Sign() <= 0 || raw.BitLen() > 256 {
-		return "", nil, output.Errorf(output.CodeInsufficientBalance, "balance does not exceed gas reserve or is zero")
+		return "", nil, output.Errorf(output.CodeInsufficientBalance, "balance does not exceed gas reserve, --keep and any chain reserve (Monad keeps 10 MON), or is zero")
 	}
 	return formatUnits(raw, decimals), raw, nil
 }

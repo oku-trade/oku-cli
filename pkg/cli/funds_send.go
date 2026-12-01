@@ -64,12 +64,46 @@ func executionError(err error, kind string, chain uint64, token string) error {
 	return result
 }
 
-// onchainExecBudget bounds broadcasting plus confirming every step of an
-// onchain intent, independent of the short per-request --timeout.
+// routeExecutionError adds the failing route and, when this attempt definitely
+// ended (reverted or rejected before broadcast, not gas or balance), a
+// try_next_route hint: the same trade may succeed through another router.
+// OUTCOME_UNKNOWN never gets the hint because funds may still move.
+func routeExecutionError(err error, kind string, chain uint64, token, route string) error {
+	mapped := output.As(executionError(err, kind, chain, token))
+	if mapped == nil || route == "" {
+		return mapped
+	}
+	mapped.WithDetail("route", route)
+	final := errors.Is(err, onchain.ErrReverted) ||
+		(errors.Is(err, onchain.ErrNotBroadcast) && !errors.Is(err, onchain.ErrGas) && !errors.Is(err, onchain.ErrBalance))
+	if final {
+		mapped.WithDetail("try_next_route", true)
+		mapped.WithDetail("next_step", fmt.Sprintf("rerun %s routes and prepare with a different --route than %s", kind, route))
+	}
+	return mapped
+}
+
+// onchainExecBudget is the floor for broadcasting plus confirming every step
+// of an onchain intent, independent of the short per-request --timeout.
 const onchainExecBudget = 10 * time.Minute
 
+// execBudget sizes the submit context so every step's receipt wait fits.
+// Slow chains (Rootstock confirms ~20 blocks at ~30s each) need far longer
+// than the 10-minute floor; a budget shorter than the receipt wait turned
+// confirmed approvals into OUTCOME_UNKNOWN mid-sweep.
+func (a *App) execBudget(chain uint64, steps int) time.Duration {
+	if steps < 1 {
+		steps = 1
+	}
+	budget := time.Duration(steps)*onchain.ReceiptWait(chain, a.Getenv) + 2*time.Minute
+	if budget < onchainExecBudget {
+		budget = onchainExecBudget
+	}
+	return budget
+}
+
 func sendPrepareFlags() []urfave.Flag {
-	return []urfave.Flag{&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID, e.g. 42161 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it)"}, &urfave.StringFlag{Name: "token", Usage: "ERC-20 contract address or native (also 0x0 or 0xEeee address)"}, &urfave.StringFlag{Name: "amount", Usage: "exact decimal amount or max/all"}, &urfave.StringFlag{Name: "gas-reserve", Usage: "override estimated native gas reserve in native units for max/all"}, &urfave.StringFlag{Name: "to", Usage: "recipient EVM address (defaults to profile master)"}, &urfave.StringFlag{Name: "intent-id", Usage: "optional idempotency ID"}}
+	return []urfave.Flag{&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID, e.g. 42161 (uses the chain-config default RPC unless oku rpc set or OKU_RPC_URL_<id> overrides it)"}, &urfave.StringFlag{Name: "token", Usage: "ERC-20 contract address or native (also 0x0 or 0xEeee address)"}, &urfave.StringFlag{Name: "amount", Usage: "exact decimal amount or max/all"}, &urfave.StringFlag{Name: "gas-reserve", Usage: "override estimated native gas reserve in native units for max/all"}, &urfave.StringFlag{Name: "keep", Usage: "native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve)"}, &urfave.StringFlag{Name: "to", Usage: "recipient EVM address (defaults to profile master)"}, &urfave.StringFlag{Name: "intent-id", Usage: "optional idempotency ID"}}
 }
 func depositPrepareFlags() []urfave.Flag {
 	return []urfave.Flag{&urfave.StringFlag{Name: "amount", Usage: "USDC amount on Arbitrum"}, &urfave.StringFlag{Name: "to", Usage: "must equal profile master address if supplied"}, &urfave.StringFlag{Name: "intent-id", Usage: "optional idempotency ID"}}
@@ -291,7 +325,7 @@ func (a *App) cmdFundsSubmit(e *env, kind string) (*result, error) {
 		}
 		return nil, output.Wrap(output.CodeIntentState, err, "starting onchain intent")
 	}
-	execCtx, execCancel := context.WithTimeout(e.ctx, onchainExecBudget)
+	execCtx, execCancel := context.WithTimeout(e.ctx, a.execBudget(r.ChainID, len(r.Templates)))
 	defer execCancel()
 	executor := onchain.Executor{Getenv: a.Getenv, RPC: a.httpRPC(), Sender: ps, Journal: j, WalletID: s.md.PrivyWalletID}
 	if err = executor.Execute(execCtx, r.OnchainIntent); err != nil {

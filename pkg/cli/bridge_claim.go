@@ -191,7 +191,7 @@ func (a *App) claimBridgeIntent(e *env, id string) (*result, error) {
 		}
 		return nil, output.Wrap(output.CodeIntentState, err, "starting claim")
 	}
-	execCtx, execCancel := context.WithTimeout(e.ctx, onchainExecBudget)
+	execCtx, execCancel := context.WithTimeout(e.ctx, a.execBudget(in.ChainID, len(in.Templates)))
 	defer execCancel()
 	executor := onchain.Executor{Getenv: a.Getenv, RPC: a.httpRPC(), Sender: ps, Journal: j, WalletID: s.md.PrivyWalletID}
 	err = executor.Execute(execCtx, in)

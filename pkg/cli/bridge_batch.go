@@ -200,7 +200,18 @@ func (a *App) cmdBridgeClaimReady(e *env) (*result, error) {
 		}
 		outcomes = append(outcomes, outcome)
 	}
-	return &result{data: outcomes, human: func(out io.Writer) {
+	counts := map[string]int{"claimed": 0, "error": 0}
+	for _, o := range outcomes {
+		if o.Status == "error" {
+			counts["error"]++
+		} else {
+			counts["claimed"]++
+		}
+	}
+	// An object, not a bare list, so an empty run and a run with failures are
+	// both self-describing and fields can be added without breaking parsers.
+	data := map[string]any{"claims": outcomes, "attempted": len(outcomes), "succeeded": counts["claimed"], "failed": counts["error"]}
+	return &result{data: data, human: func(out io.Writer) {
 		if len(outcomes) == 0 {
 			fmt.Fprintln(out, "no bridges ready to claim")
 			return

@@ -215,7 +215,7 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 	executing.Templates = templates
 	// Broadcasting and confirming several transactions outlives the per-request
 	// timeout; individual RPC and Privy calls keep their own HTTP timeouts.
-	execCtx, execCancel := context.WithTimeout(e.ctx, onchainExecBudget)
+	execCtx, execCancel := context.WithTimeout(e.ctx, a.execBudget(r.ChainID, len(templates)))
 	defer execCancel()
 	rpc := a.httpRPC()
 	executor := onchain.Executor{Getenv: a.Getenv, RPC: rpc, Sender: ps, Journal: j, WalletID: s.md.PrivyWalletID}
@@ -250,7 +250,7 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 		err = executor.Execute(execCtx, executing)
 	}
 	if err != nil {
-		return nil, executionError(err, kind, r.ChainID, r.Token)
+		return nil, routeExecutionError(err, kind, r.ChainID, r.Token, r.Route)
 	}
 	r, err = j.GetOnchain(r.ID)
 	if err != nil {
@@ -285,7 +285,7 @@ func (a *App) resumeRouteSequential(e *env, w *resolvedWallet, j *journal.Journa
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(e.ctx, onchainExecBudget)
+	ctx, cancel := context.WithTimeout(e.ctx, a.execBudget(r.ChainID, len(r.Templates)-r.StepIndex))
 	defer cancel()
 	ps, err := pc.Authenticate(ctx, sec.AccessToken)
 	if err != nil {
@@ -303,7 +303,7 @@ func (a *App) resumeRouteSequential(e *env, w *resolvedWallet, j *journal.Journa
 	rpc := a.httpRPC()
 	x := onchain.Executor{Getenv: a.Getenv, RPC: rpc, Sender: ps, Journal: j, WalletID: s.md.PrivyWalletID}
 	if err := x.ExecuteSequential(ctx, r.OnchainIntent, r.StepIndex); err != nil {
-		return nil, executionError(err, r.Kind, r.ChainID, r.Token)
+		return nil, routeExecutionError(err, r.Kind, r.ChainID, r.Token, r.Route)
 	}
 	r, err = j.GetOnchain(r.ID)
 	if err != nil {
