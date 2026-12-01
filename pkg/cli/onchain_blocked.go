@@ -37,8 +37,8 @@ func onchainBlocked(err error) *output.Error {
 	msg := fmt.Sprintf("chain %d is blocked by unresolved local %s intent %s (state %s); run '%s' to resolve it from its receipt. "+
 		"This gate is in this machine's oku journal, not the Oku backend; 'orders reconcile' and 'orders abandon' cover only Hyperliquid and cannot clear it",
 		b.Chain, b.Kind, b.ID, b.State, cmd)
-	hint := fmt.Sprintf("Run '%s'. If it stays unresolved, find the intent's transaction on a block explorer and run 'oku %s reconcile --intent %s --tx-hash 0x...'. Never prepare a replacement until it resolves. Other chains are unaffected.",
-		cmd, group, b.ID)
+	hint := fmt.Sprintf("Run '%s'. If it stays unresolved, find the intent's transaction on a block explorer and run 'oku %s reconcile --intent %s --tx-hash 0x...'. If the chain shows the remaining step was never broadcast (no pending agent transaction), run 'oku %s abandon --intent %s'; never edit the journal by hand. Never prepare a replacement until it resolves. Other chains are unaffected.",
+		cmd, group, b.ID, group, b.ID)
 	return output.Errorf(output.CodeOutcomeUnknown, "%s", msg).
 		WithExec(output.ExecNone).
 		WithDetail("blocking_intent", b.ID).

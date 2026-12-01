@@ -64,7 +64,7 @@ func TestTokenBalancesMulticall(t *testing.T) {
 func TestTokenDetailsWithoutMulticall3(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Method string `json:"method"`
+			Method string            `json:"method"`
 			Params []json.RawMessage `json:"params"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
