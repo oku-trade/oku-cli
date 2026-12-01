@@ -13,7 +13,7 @@ import (
 )
 
 func walletBalancesFlags() []urfave.Flag {
-	return []urfave.Flag{&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID (default 42161)"}, &urfave.StringFlag{Name: "chains", Usage: "comma-separated EVM chain IDs"}, &urfave.BoolFlag{Name: "all-chains", Usage: "query every active Oku chain; chains that fail or have no RPC are reported under errors and skipped"}, &urfave.StringFlag{Name: "tokens-file", Usage: "CSV token manifest (chain_id,token_address,amount); native rows use the zero address; reads the CSV chains when --chain/--chains is omitted"}, &urfave.BoolFlag{Name: "stables", Usage: "also read the chain's configured stablecoins from chain-config (intermediate-asset candidates)"}}
+	return []urfave.Flag{&urfave.StringFlag{Name: "chain", Usage: "EVM chain ID (default 42161)"}, &urfave.StringFlag{Name: "chains", Usage: "comma-separated EVM chain IDs"}, &urfave.BoolFlag{Name: "all-chains", Usage: "query every active Oku chain; chains that fail or have no RPC are reported under errors and skipped"}, &urfave.StringFlag{Name: "tokens-file", Usage: "CSV token manifest (chain_id,token_address,amount); native rows use the zero address; reads the CSV chains when --chain/--chains is omitted"}, &urfave.BoolFlag{Name: "stables", Usage: "also read the chain's configured stablecoins from chain-config (intermediate-asset candidates)"}, &urfave.BoolFlag{Name: "gas-check", Usage: "estimate native gas to sweep each chain (one swap per held token plus a bridge) and list every chain that is short under gas_short"}}
 }
 func depositAddressFlags() []urfave.Flag {
 	return []urfave.Flag{&urfave.StringFlag{Name: "asset", Usage: "HyperUnit asset symbol"}, &urfave.StringFlag{Name: "source-chain", Usage: "HyperUnit source chain CAIP-2 identifier"}}

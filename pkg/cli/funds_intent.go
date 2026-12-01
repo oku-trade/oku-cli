@@ -241,7 +241,7 @@ func (a *App) submitSignedIntent(e *env, kind string, record *journal.OnchainRec
 		executing.Templates = templates
 		executor := onchain.Executor{Getenv: a.Getenv, RPC: a.httpRPC(), Sender: session, Journal: j, WalletID: wallet}
 		if err = executor.Execute(ctx, executing); err != nil {
-			return nil, executionError(err, kind, record.ChainID, record.Token)
+			return nil, routeExecutionError(err, kind, record.ChainID, record.Token, record.Route)
 		}
 	}
 	from := "sending"

@@ -194,6 +194,7 @@ Prepare a backend-built transaction bridge
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
 | `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
 | `--route` | select only this swap router or bridge | `` |
@@ -216,6 +217,7 @@ Quote EVM-to-EVM bridge routes
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
 | `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
 | `--route` | select only this swap router or bridge | `` |
@@ -1076,6 +1078,7 @@ Prepare an agent EVM transfer
 | `--token` | ERC-20 contract address or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact decimal amount or max/all | `` |
 | `--gas-reserve` | override estimated native gas reserve in native units for max/all | `` |
+| `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--to` | recipient EVM address (defaults to profile master) | `` |
 | `--intent-id` | optional idempotency ID | `` |
 
@@ -1224,6 +1227,7 @@ Prepare an agent EVM swap
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
 | `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
 | `--route` | select only this swap router or bridge | `` |
@@ -1245,6 +1249,7 @@ Quote exact-in EVM swap routes
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
 | `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
 | `--route` | select only this swap router or bridge | `` |
@@ -1317,6 +1322,7 @@ Read the agent's EVM native balance
 | `--all-chains` | query every active Oku chain; chains that fail or have no RPC are reported under errors and skipped | `false` |
 | `--tokens-file` | CSV token manifest (chain_id,token_address,amount); native rows use the zero address; reads the CSV chains when --chain/--chains is omitted | `` |
 | `--stables` | also read the chain's configured stablecoins from chain-config (intermediate-asset candidates) | `false` |
+| `--gas-check` | estimate native gas to sweep each chain (one swap per held token plus a bridge) and list every chain that is short under gas_short | `false` |
 
 ## `oku wallet fund`
 

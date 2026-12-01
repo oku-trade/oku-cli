@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"sort"
 	"strconv"
@@ -163,9 +164,19 @@ func (a *App) walletBalancesNative(e *env) (*result, error) {
 		Mismatch  bool   `json:"mismatch"`
 		Stable    bool   `json:"stable,omitempty"`
 	}
+	type gasRow struct {
+		Chain    string `json:"chain"`
+		Symbol   string `json:"symbol"`
+		Balance  string `json:"balance"`
+		Needed   string `json:"needed"`
+		Shortage string `json:"shortage,omitempty"`
+		Txs      int    `json:"txs"`
+		Short    bool   `json:"short"`
+	}
 	type chainResult struct {
 		native row
 		tokens []row
+		gas    *gasRow
 		err    error
 	}
 	ctx, cancel := e.requestCtx()
@@ -223,7 +234,32 @@ func (a *App) walletBalancesNative(e *env) (*result, error) {
 			}
 			rows = append(rows, row{Chain: chain, Address: d.Address, Symbol: d.Symbol, Decimals: d.Decimals, Balance: actual, Raw: d.Balance.String(), CSVAmount: csvAmount, Mismatch: csvAmount != "" && csvAmount != actual, Stable: stable})
 		}
-		return chainResult{native: nativeRow, tokens: rows}
+		res := chainResult{native: nativeRow, tokens: rows}
+		if e.cmd.Bool("gas-check") {
+			// One route-sized transaction per held token (approve and swap
+			// batch under 7702) plus one bridge, at today's gas price with a
+			// 50% margin, plus any protocol reserve the chain enforces.
+			txs := 1
+			for _, r := range rows {
+				if r.Raw != "0" {
+					txs++
+				}
+			}
+			price, gerr := rpc.GasPrice(ctx, id)
+			if gerr == nil {
+				need := new(big.Int).Mul(price, big.NewInt(int64(routeGasLimit*txs)))
+				need.Mul(need, big.NewInt(3))
+				need.Div(need, big.NewInt(2))
+				need.Add(need, protocolNativeFloor(id))
+				g := &gasRow{Chain: chain, Symbol: nativeRow.Symbol, Balance: nativeRow.Balance, Needed: formatUnits(need, 18), Txs: txs}
+				if balance.Cmp(need) < 0 {
+					g.Short = true
+					g.Shortage = formatUnits(new(big.Int).Sub(need, balance), 18)
+				}
+				res.gas = g
+			}
+		}
+		return res
 	}
 	results := make([]chainResult, len(ids))
 	var wg sync.WaitGroup
@@ -247,6 +283,8 @@ func (a *App) walletBalancesNative(e *env) (*result, error) {
 	native := map[string]row{}
 	chains := []string{}
 	failed := []chainError{}
+	gas := []gasRow{}
+	short := []gasRow{}
 	for i, id := range ids {
 		chain := fmt.Sprintf("eip155:%d", id)
 		r := results[i]
@@ -261,6 +299,12 @@ func (a *App) walletBalancesNative(e *env) (*result, error) {
 		chains = append(chains, chain)
 		native[chain] = r.native
 		tokens = append(tokens, r.tokens...)
+		if r.gas != nil {
+			gas = append(gas, *r.gas)
+			if r.gas.Short {
+				short = append(short, *r.gas)
+			}
+		}
 	}
 	if len(chains) == 0 {
 		return nil, output.Errorf(output.CodeUpstream, "no chain could be read: %s", failed[0].Message).WithDetail("errors", failed)
@@ -272,6 +316,12 @@ func (a *App) walletBalancesNative(e *env) (*result, error) {
 	data := map[string]any{"agent": w.agent, "chains": chains, "native": native, "tokens": tokens}
 	if len(failed) > 0 {
 		data["errors"] = failed
+	}
+	if e.cmd.Bool("gas-check") {
+		// gas_short lists every chain to fund before a sweep starts, so the
+		// master can top them all up at once instead of one failure at a time.
+		data["gas"] = gas
+		data["gas_short"] = short
 	}
 	if hint != "" {
 		data["hint"] = hint
@@ -314,6 +364,15 @@ func (a *App) walletBalancesNative(e *env) (*result, error) {
 			}
 		}
 		tw.Flush()
+		if len(short) > 0 {
+			fmt.Fprintln(out, "\nShort on gas (fund before sweeping):")
+			tw = newTable(out)
+			fmt.Fprintln(tw, "CHAIN\tHAVE\tNEED\tSHORT BY\tTXS")
+			for _, g := range short {
+				fmt.Fprintf(tw, "%s\t%s %s\t%s\t%s\t%d\n", g.Chain, g.Balance, g.Symbol, g.Needed, g.Shortage, g.Txs)
+			}
+			tw.Flush()
+		}
 		if len(failed) > 0 {
 			fmt.Fprintln(out, "\nSkipped:")
 			tw = newTable(out)
