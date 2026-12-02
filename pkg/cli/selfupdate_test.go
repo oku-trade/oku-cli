@@ -207,6 +207,20 @@ func TestSelfUpdateReplacesBinary(t *testing.T) {
 	}
 }
 
+func TestSelfUpdateRootArchiveLayout(t *testing.T) {
+	// Real releases (dist.sh) put oku at the archive root, not under stem/.
+	exe := installedExe(t)
+	f := &fakeRelease{tag: "v0.0.2", archive: makeTarGz(t, []tarEntry{{"LICENSE", "l", 0o644}, {"oku", fakeBinary("v0.0.2"), 0o755}})}
+	f.sums = goodSums(f.tag)
+	r := runSelfUpdate(t, "v0.0.1", exe, f.server(t).URL)
+	if r.code != 0 {
+		t.Fatalf("update failed: %s", r.out)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != fakeBinary("v0.0.2") {
+		t.Fatalf("binary not replaced: %q", got)
+	}
+}
+
 func TestSelfUpdateAlreadyUpToDate(t *testing.T) {
 	exe := installedExe(t)
 	f := &fakeRelease{tag: "v0.0.1", sums: goodSums("v0.0.1")}

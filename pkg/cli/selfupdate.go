@@ -19,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -230,8 +231,8 @@ func sumFor(sums []byte, name string) string {
 	return ""
 }
 
-// extractBinary returns the contents of want from a .tar.gz, rejecting unsafe entries.
-func extractBinary(archive []byte, want string) ([]byte, error) {
+// extractBinary returns the first of wants found in a .tar.gz, rejecting unsafe entries.
+func extractBinary(archive []byte, wants ...string) ([]byte, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return nil, output.Wrap(output.CodeUpstream, err, "release archive")
@@ -240,7 +241,7 @@ func extractBinary(archive []byte, want string) ([]byte, error) {
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil, output.Errorf(output.CodeUpstream, "release archive does not contain %s", want)
+			return nil, output.Errorf(output.CodeUpstream, "release archive does not contain %s", strings.Join(wants, " or "))
 		}
 		if err != nil {
 			return nil, output.Wrap(output.CodeUpstream, err, "release archive")
@@ -249,9 +250,10 @@ func extractBinary(archive []byte, want string) ([]byte, error) {
 		if path.IsAbs(name) || strings.Contains(name, "\\") || path.Clean(name) != strings.TrimSuffix(name, "/") || strings.HasPrefix(path.Clean(name), "..") {
 			return nil, output.Errorf(output.CodeUpstream, "release archive has unsafe entry %q", h.Name)
 		}
-		if name != want {
+		if !slices.Contains(wants, name) {
 			continue
 		}
+		want := name
 		if h.Typeflag != tar.TypeReg {
 			return nil, output.Errorf(output.CodeUpstream, "%s in release archive is not a regular file", want)
 		}
@@ -385,7 +387,8 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 	if got := hex.EncodeToString(sum[:]); got != wantSum {
 		return nil, output.Errorf(output.CodeRejected, "checksum mismatch for %s (want %s, got %s); refusing to install", assetName, wantSum, got)
 	}
-	bin, err := extractBinary(archive, stem+"/oku")
+	// Releases since 2594247 put oku at the archive root; older ones used stem/oku.
+	bin, err := extractBinary(archive, "oku", stem+"/oku")
 	if err != nil {
 		return nil, err
 	}
