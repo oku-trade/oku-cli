@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -183,19 +185,35 @@ func (a *App) cmdAuthLogin(e *env) (*result, error) {
 	if err != nil {
 		return nil, output.Wrap(output.CodeAuthUnavailable, err, "starting Privy login")
 	}
-	url := da.VerificationURIComplete
-	if url == "" {
-		url = da.VerificationURI
+	grantExpires := e.app.Now().Add(time.Duration(da.ExpiresIn) * time.Second)
+	verificationURL := da.VerificationURIComplete
+	if verificationURL == "" {
+		verificationURL = da.VerificationURI
 	}
-	expires := e.app.Now().Add(time.Duration(da.ExpiresIn) * time.Second)
+	parsedURL, err := url.Parse(verificationURL)
+	if err != nil {
+		return nil, output.Wrap(output.CodeAuthUnavailable, err, "parsing Privy verification URL")
+	}
+	query, err := url.ParseQuery(parsedURL.RawQuery)
+	if err != nil {
+		return nil, output.Wrap(output.CodeAuthUnavailable, err, "parsing Privy verification URL query")
+	}
+	query.Set("expires_at", strconv.FormatInt(grantExpires.Unix(), 10))
+	parsedURL.RawQuery = query.Encode()
+	verificationURL = parsedURL.String()
+	expires := grantExpires
 	if dl, ok := ctx.Deadline(); ok && dl.Before(expires) {
 		expires = dl
 	}
-	e.diag("Open %s and enter code %s", url, da.UserCode)
+	e.diag("Open %s and enter code %s", verificationURL, da.UserCode)
 	e.diag("The code expires in %s (at %s).", expires.Sub(e.app.Now()).Round(time.Second), expires.Local().Format("15:04:05"))
-	e.emit("authorization_required", map[string]any{"profile": p.Name, "verification_uri": da.VerificationURI, "verification_uri_complete": da.VerificationURIComplete, "user_code": da.UserCode, "expires_at": expires.UTC().Format(time.RFC3339)})
+	completeURL := da.VerificationURIComplete
+	if completeURL != "" {
+		completeURL = verificationURL
+	}
+	e.emit("authorization_required", map[string]any{"profile": p.Name, "verification_uri": da.VerificationURI, "verification_uri_complete": completeURL, "user_code": da.UserCode, "expires_at": grantExpires.Unix()})
 	if !e.cmd.Bool("no-open") && e.app.OpenURL != nil {
-		if openErr := e.app.OpenURL(url); openErr != nil {
+		if openErr := e.app.OpenURL(verificationURL); openErr != nil {
 			e.diag("Browser did not open: %v", openErr)
 		}
 	}

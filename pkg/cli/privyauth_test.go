@@ -15,6 +15,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -369,6 +371,8 @@ func TestPrivyLoginHeadlessJSONEvents(t *testing.T) {
 	approve := make(chan struct{})
 	a := NewApp("test")
 	a.Stdout, a.Stderr, a.StdinIsTTY = &stdout, io.Discard, false
+	now := time.Now().Truncate(time.Second)
+	a.Now = func() time.Time { return now }
 	a.Getenv = func(k string) string {
 		switch k {
 		case "OKU_PRIVY_AUTH_URL":
@@ -389,7 +393,7 @@ func TestPrivyLoginHeadlessJSONEvents(t *testing.T) {
 		}
 	}
 	done := make(chan int)
-	go func() { done <- a.Run([]string{"auth", "login", "--no-open", "--json"}) }()
+	go func() { done <- a.Run([]string{"auth", "login", "--no-open", "--timeout", "1m", "--json"}) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(stdout.String(), "\n") {
 		if time.Now().After(deadline) {
@@ -402,7 +406,12 @@ func TestPrivyLoginHeadlessJSONEvents(t *testing.T) {
 		t.Fatalf("first event: %q", stdout.String())
 	}
 	d := first["data"].(map[string]any)
-	if d["verification_uri_complete"] != "https://oku.trade/agent/authorize?user_code=WV225-WZBZM" || d["user_code"] != "WV225-WZBZM" || d["expires_at"] == "" {
+	parsed, err := url.Parse(d["verification_uri_complete"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExpiry := now.Add(600 * time.Second).Unix()
+	if parsed.Scheme != "https" || parsed.Host != "oku.trade" || parsed.Path != "/agent/authorize" || parsed.Query().Get("user_code") != "WV225-WZBZM" || parsed.Query().Get("expires_at") != strconv.FormatInt(wantExpiry, 10) || d["user_code"] != "WV225-WZBZM" || d["expires_at"] != float64(wantExpiry) || d["verification_uri"] != "https://oku.trade/agent/authorize" {
 		t.Fatalf("first event data: %v", d)
 	}
 	close(approve)
