@@ -192,21 +192,17 @@ func (a *App) cmdAuthLogin(e *env) (*result, error) {
 	}
 	parsedURL, err := url.Parse(verificationURL)
 	if err != nil {
-		return nil, output.Wrap(output.CodeAuthUnavailable, err, "parsing Privy verification URL")
+		return nil, output.Errorf(output.CodeAuthUnavailable, "invalid Privy verification URL")
 	}
 	query, err := url.ParseQuery(parsedURL.RawQuery)
 	if err != nil {
-		return nil, output.Wrap(output.CodeAuthUnavailable, err, "parsing Privy verification URL query")
+		return nil, output.Errorf(output.CodeAuthUnavailable, "invalid Privy verification URL query")
 	}
 	query.Set("expires_at", strconv.FormatInt(grantExpires.Unix(), 10))
 	parsedURL.RawQuery = query.Encode()
 	verificationURL = parsedURL.String()
-	expires := grantExpires
-	if dl, ok := ctx.Deadline(); ok && dl.Before(expires) {
-		expires = dl
-	}
 	e.diag("Open %s and enter code %s", verificationURL, da.UserCode)
-	e.diag("The code expires in %s (at %s).", expires.Sub(e.app.Now()).Round(time.Second), expires.Local().Format("15:04:05"))
+	e.diag("The code expires in %s (at %s).", grantExpires.Sub(e.app.Now()).Round(time.Second), grantExpires.Local().Format("15:04:05"))
 	completeURL := da.VerificationURIComplete
 	if completeURL != "" {
 		completeURL = verificationURL
@@ -221,7 +217,12 @@ func (a *App) cmdAuthLogin(e *env) (*result, error) {
 	// always printed, including in JSON mode, without leaking any access token.
 	tok, err := pc.PollDeviceToken(ctx, da, e.app.Sleep)
 	if err != nil {
-		if errors.Is(err, privy.ErrExpiredToken) || errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if deadline, ok := ctx.Deadline(); ok && deadline.Before(grantExpires) {
+				return nil, output.Wrap(output.CodeAuthRequired, err, "timed out waiting for login approval; run oku auth login again")
+			}
+		}
+		if errors.Is(err, privy.ErrExpiredToken) || (errors.Is(err, context.DeadlineExceeded) && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 			return nil, output.Wrap(output.CodeAuthRequired, err, "the login code expired before it was approved; run oku auth login again").WithDetail("expired", true)
 		}
 		return nil, output.Wrap(output.CodeAuthRequired, err, "Privy authorization was not approved")
