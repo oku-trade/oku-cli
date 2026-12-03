@@ -405,13 +405,24 @@ func TestPrivyLoginHeadlessJSONEvents(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout.String()), &first); err != nil || first["event"] != "authorization_required" {
 		t.Fatalf("first event: %q", stdout.String())
 	}
+	var legacy struct {
+		Data struct {
+			ExpiresAt time.Time `json:"expires_at"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &legacy); err != nil {
+		t.Fatalf("legacy event decoding: %v", err)
+	}
+	if legacy.Data.ExpiresAt.Before(now.Add(time.Minute)) || legacy.Data.ExpiresAt.After(deadline.Add(time.Minute)) {
+		t.Fatalf("legacy expiry does not reflect the login deadline: %s", legacy.Data.ExpiresAt)
+	}
 	d := first["data"].(map[string]any)
 	parsed, err := url.Parse(d["verification_uri_complete"].(string))
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantExpiry := now.Add(600 * time.Second).Unix()
-	if parsed.Scheme != "https" || parsed.Host != "oku.trade" || parsed.Path != "/agent/authorize" || parsed.Query().Get("user_code") != "WV225-WZBZM" || parsed.Query().Get("expires_at") != strconv.FormatInt(wantExpiry, 10) || d["user_code"] != "WV225-WZBZM" || d["expires_at"] != float64(wantExpiry) || d["verification_uri"] != "https://oku.trade/agent/authorize" {
+	if parsed.Scheme != "https" || parsed.Host != "oku.trade" || parsed.Path != "/agent/authorize" || parsed.Query().Get("user_code") != "WV225-WZBZM" || parsed.Query().Get("expires_at") != strconv.FormatInt(wantExpiry, 10) || d["user_code"] != "WV225-WZBZM" || d["grant_expires_at_unix"] != float64(wantExpiry) || d["verification_uri"] != "https://oku.trade/agent/authorize" {
 		t.Fatalf("first event data: %v", d)
 	}
 	close(approve)

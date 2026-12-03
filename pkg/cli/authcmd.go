@@ -207,7 +207,11 @@ func (a *App) cmdAuthLogin(e *env) (*result, error) {
 	if completeURL != "" {
 		completeURL = verificationURL
 	}
-	e.emit("authorization_required", map[string]any{"profile": p.Name, "verification_uri": da.VerificationURI, "verification_uri_complete": completeURL, "user_code": da.UserCode, "expires_at": grantExpires.Unix()})
+	legacyExpires := grantExpires
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(legacyExpires) {
+		legacyExpires = deadline
+	}
+	e.emit("authorization_required", map[string]any{"profile": p.Name, "verification_uri": da.VerificationURI, "verification_uri_complete": completeURL, "user_code": da.UserCode, "expires_at": legacyExpires.UTC().Format(time.RFC3339), "grant_expires_at_unix": grantExpires.Unix()})
 	if !e.cmd.Bool("no-open") && e.app.OpenURL != nil {
 		if openErr := e.app.OpenURL(verificationURL); openErr != nil {
 			e.diag("Browser did not open: %v", openErr)
