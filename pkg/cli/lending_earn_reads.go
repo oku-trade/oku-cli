@@ -49,6 +49,10 @@ func (a *App) cmdEarnVaults(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
+	limit, err := checkListLimit(e.cmd.Int("limit"))
+	if err != nil {
+		return nil, err
+	}
 	asset := strings.ToLower(str(e, "asset"))
 	if asset != "" && !onchain.ValidAddress(asset) {
 		return nil, output.Errorf(output.CodeInvalidArgument, "--asset must be a token address")
@@ -71,8 +75,8 @@ func (a *App) cmdEarnVaults(e *env) (*result, error) {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].NetAPY.v > out[j].NetAPY.v })
-	if n := e.cmd.Int("limit"); n > 0 && len(out) > n {
-		out = out[:n]
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return &result{data: map[string]any{"vaults": out}, human: func(w io.Writer) {
 		tw := newTable(w)
@@ -281,4 +285,12 @@ func eulerEarnPositions(ctx context.Context, e *env, w *resolvedWallet, t lendin
 		}
 	}
 	return out, nil
+}
+
+// checkListLimit rejects a non-positive --limit instead of silently returning every row.
+func checkListLimit(n int) (int, error) {
+	if n < 1 {
+		return 0, output.Errorf(output.CodeInvalidArgument, "--limit must be at least 1")
+	}
+	return n, nil
 }
