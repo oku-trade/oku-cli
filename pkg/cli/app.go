@@ -376,6 +376,9 @@ func (a *App) commandTree(reqID string, jsonOut bool) *urfave.Command {
 			e := &env{app: a, cmd: newCheckedFlags(cmd, leaf.Flags), args: cmd.Args().Slice(), ctx: ctx, reqID: reqID, name: name}
 			e.g = globals{profile: cmd.String("profile"), network: cmd.String("network"), account: cmd.String("account"), json: cmd.Bool("json") || jsonOut, timeout: cmd.Duration("timeout")}
 			e.stream = h.stream && e.g.json
+			if err := h.args.check(h, len(e.args)); err != nil {
+				return &commandFailure{name, e.g.json, err, e.stream}
+			}
 			if cmd.IsSet("input") {
 				fail := func(err error) error { return &commandFailure{name, e.g.json, err, e.stream} }
 				if h.flags == nil || path == "auth login" || path == "auth logout" || path == "auth migrate" {

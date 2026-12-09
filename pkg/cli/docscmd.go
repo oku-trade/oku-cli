@@ -29,6 +29,9 @@ func docsSchemaFlags() []urfave.Flag {
 func (a *App) cmdDocsSchema(e *env) (*result, error) {
 	path := e.cmd.String("command")
 	if len(e.args) > 0 {
+		if path != "" {
+			return nil, output.Errorf(output.CodeUsage, "give the command as arguments or --command, not both")
+		}
 		path = strings.Join(e.args, " ")
 	}
 	if e.cmd.Bool("all") {

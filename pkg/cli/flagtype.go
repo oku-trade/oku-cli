@@ -98,9 +98,6 @@ func runChecked(h *handler, e *env) (res *result, err error) {
 			res, err = nil, output.Wrap(output.CodeInternal, m, "command")
 		}
 	}()
-	if err := h.args.check(h, len(e.args)); err != nil {
-		return nil, err
-	}
 	return h.run(e)
 }
 
