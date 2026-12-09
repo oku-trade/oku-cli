@@ -146,6 +146,8 @@ func (f *fakeOku) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(map[string]any{"markets": []map[string]any{{"coin": "BTC", "szDecimals": 5, "maxLeverage": 40, "assetId": 0, "markPx": "50000.0", "midPx": "50000.5", "funding": "0.00001"}}})
+	case "GetMarketFundingHistory":
+		reply(map[string]any{"rates": []map[string]any{{"time": "1", "fundingRate": "0.0001", "premium": "0"}}})
 	case "GetMarketPrice":
 		if body["coin"] == "xyz:RKLB" {
 			reply(map[string]any{"coin": "xyz:RKLB", "markPx": "54.86", "midPx": "54.852", "oraclePx": "54.85"})

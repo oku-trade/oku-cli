@@ -69,10 +69,7 @@ func rpcChainArg(s string) (uint64, error) {
 }
 
 func (a *App) cmdRPCSet(e *env) (*result, error) {
-	args, err := e.positional(2, "rpc set CHAIN_ID URL")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	chain, err := rpcChainArg(args[0])
 	if err != nil {
 		return nil, err
@@ -93,10 +90,7 @@ func (a *App) cmdRPCSet(e *env) (*result, error) {
 }
 
 func (a *App) cmdRPCUnset(e *env) (*result, error) {
-	args, err := e.positional(1, "rpc unset CHAIN_ID")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	chain, err := rpcChainArg(args[0])
 	if err != nil {
 		return nil, err

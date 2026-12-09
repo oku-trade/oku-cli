@@ -100,9 +100,6 @@ func (a *App) cmdPositionsMargin(e *env) (*result, error) {
 }
 
 func (e *env) prepareRisk(coin string, fill func(*trading.Intent, int, bool) error, describe func(*trading.Intent) string) (*result, error) {
-	if len(e.args) != 0 {
-		return nil, output.Errorf(output.CodeUsage, "unexpected arguments %v", e.args)
-	}
 	p, err := e.profile()
 	if err != nil {
 		return nil, err

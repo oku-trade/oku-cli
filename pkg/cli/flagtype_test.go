@@ -109,6 +109,10 @@ func TestEveryFlagExecutableAndServiceParity(t *testing.T) {
 			continue
 		}
 		args := strings.Split(path, " ")
+		positionals := make([]string, h.args.min)
+		for i := range positionals {
+			positionals[i] = "arg"
+		}
 		given := map[string]any{}
 		want := map[string]any{}
 		for _, f := range h.flags() {
@@ -131,6 +135,7 @@ func TestEveryFlagExecutableAndServiceParity(t *testing.T) {
 			}
 			given[n], want[n] = v, v
 		}
+		args = append(args, positionals...)
 		if code := a.Run(args); code != 0 {
 			t.Fatalf("%s: exit %d", path, code)
 		}
@@ -140,7 +145,7 @@ func TestEveryFlagExecutableAndServiceParity(t *testing.T) {
 		if !svc.allowed(path, h) {
 			continue
 		}
-		if _, err := svc.Call(context.Background(), path, Globals{}, given, nil); err != nil {
+		if _, err := svc.Call(context.Background(), path, Globals{}, given, positionals); err != nil {
 			t.Fatalf("service %s: %v", path, err)
 		}
 		if !reflect.DeepEqual(svcSeen[path], exe[path]) {
