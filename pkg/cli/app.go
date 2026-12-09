@@ -379,9 +379,8 @@ func (a *App) commandTree(reqID string, jsonOut bool) *urfave.Command {
 				if h.flags == nil || path == "auth login" || path == "auth logout" || path == "auth migrate" {
 					return fail(output.Errorf(output.CodeUsage, "--input is not available for %s", path))
 				}
-				if len(e.args) != 0 {
-					return fail(output.Errorf(output.CodeUsage, "--input cannot be combined with positional arguments"))
-				}
+				// Positional arguments (e.g. COIN in markets funding) have no
+				// option key, so they stay on the command line next to --input.
 				for _, f := range leaf.Flags {
 					if cmd.IsSet(f.Names()[0]) {
 						return fail(output.Errorf(output.CodeUsage, "--input cannot be combined with --%s", f.Names()[0]))
