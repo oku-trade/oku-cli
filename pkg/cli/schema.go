@@ -125,9 +125,29 @@ func InputSchema(path string) (map[string]any, error) {
 			case "account":
 				example[f.Name] = "0x000000000000000000000000000000000000dEaD"
 			case "chain":
-				example[f.Name] = "42161"
-			case "token":
-				example[f.Name] = "0x912CE59144191C1204E64559FE8253a0e49E6548"
+				// Ethereum mainnet: Morpho Bundler3, Euler and Uniswap
+				// liquidity are all deployed there.
+				example[f.Name] = "1"
+			case "token", "amount-token":
+				example[f.Name] = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" // USDC
+			case "token0":
+				example[f.Name] = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" // WETH
+			case "token1":
+				example[f.Name] = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" // USDC
+			case "fee":
+				example[f.Name] = 500
+			case "vault":
+				example[f.Name] = "0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB" // Steakhouse USDC
+			case "deposit":
+				example[f.Name] = "100"
+			case "target-leverage":
+				example[f.Name] = "2"
+			case "percent":
+				example[f.Name] = "50"
+			case "token-id":
+				example[f.Name] = "1"
+			case "tx-hash":
+				example[f.Name] = "0x" + strings.Repeat("0", 64)
 			case "order":
 				example[f.Name] = "so-example"
 			}
