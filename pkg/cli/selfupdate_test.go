@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -287,5 +288,46 @@ func TestGitHubAPIBaseRestricted(t *testing.T) {
 		if _, err := a.githubAPIBase(); (err == nil) != ok {
 			t.Errorf("%q: err=%v", raw, err)
 		}
+	}
+}
+
+func TestSelfUpdateCheckNpmUsesNpmLatest(t *testing.T) {
+	f := &fakeRelease{tag: "v0.0.13", sums: goodSums("v0.0.13")}
+	gh := f.server(t)
+	npm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/-/package/@gfxlabs/oku-cli/dist-tags" && r.URL.EscapedPath() != "/-/package/@gfxlabs%2foku-cli/dist-tags" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"bootstrap":"0.0.0","latest":"0.0.12"}`)
+	}))
+	t.Cleanup(npm.Close)
+	old := selfExecutable
+	selfExecutable = func() (string, error) {
+		return "/usr/lib/node_modules/@gfxlabs/oku-cli/node_modules/@gfxlabs/oku-cli-linux-x64/bin/oku", nil
+	}
+	t.Cleanup(func() { selfExecutable = old })
+	var out bytes.Buffer
+	a := &App{Stdout: &out, Stderr: io.Discard, Stdin: strings.NewReader(""), Version: "v0.0.12",
+		Getenv: func(k string) string {
+			switch k {
+			case "OKU_GITHUB_API_URL":
+				return gh.URL
+			case "OKU_NPM_REGISTRY_URL":
+				return npm.URL
+			}
+			return ""
+		}}
+	if code := a.Run([]string{"self-update", "--json", "--check"}); code != 0 {
+		t.Fatalf("code %d: %s", code, out.String())
+	}
+	var env struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Data["latest"] != "v0.0.12" || env.Data["update_available"] != false || env.Data["github_latest"] != "v0.0.13" {
+		t.Fatalf("%v", env.Data)
 	}
 }

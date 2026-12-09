@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -126,6 +127,49 @@ func (a *App) githubAPIBase() (string, error) {
 		return raw, nil
 	}
 	return "", output.Errorf(output.CodeConfigError, "OKU_GITHUB_API_URL must be https (or http on loopback, for tests)")
+}
+
+// npmRegistryBase returns the npm registry base. OKU_NPM_REGISTRY_URL is for
+// tests only, with the same restrictions as OKU_GITHUB_API_URL.
+func (a *App) npmRegistryBase() (string, error) {
+	raw := strings.TrimRight(a.Getenv("OKU_NPM_REGISTRY_URL"), "/")
+	if raw == "" {
+		return "https://registry.npmjs.org", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "", output.Errorf(output.CodeConfigError, "OKU_NPM_REGISTRY_URL is not a valid URL")
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	if u.Scheme == "https" || (u.Scheme == "http" && (host == "localhost" || (ip != nil && ip.IsLoopback()))) {
+		return raw, nil
+	}
+	return "", output.Errorf(output.CodeConfigError, "OKU_NPM_REGISTRY_URL must be https (or http on loopback, for tests)")
+}
+
+// npmLatest returns the "latest" dist-tag of @gfxlabs/oku-cli as a vX.Y.Z tag.
+// npm installs can only upgrade to what npm publishes, which may lag GitHub.
+func (a *App) npmLatest(ctx context.Context) (string, error) {
+	base, err := a.npmRegistryBase()
+	if err != nil {
+		return "", err
+	}
+	c := &ghClient{http: &http.Client{}}
+	body, err := c.get(ctx, base+"/-/package/@gfxlabs%2foku-cli/dist-tags", "application/json", 1<<20)
+	if err != nil {
+		return "", err
+	}
+	var tags struct {
+		Latest string `json:"latest"`
+	}
+	if err := json.Unmarshal(body, &tags); err != nil {
+		return "", output.Errorf(output.CodeUpstream, "unexpected npm registry response")
+	}
+	if _, ok := parseSemver(tags.Latest); !ok {
+		return "", output.Errorf(output.CodeUpstream, "npm latest %q is not a version", tags.Latest)
+	}
+	return "v" + strings.TrimPrefix(tags.Latest, "v"), nil
 }
 
 // githubToken reads an optional token. Public releases need no authentication.
@@ -326,8 +370,19 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 	if !ok || (want != "" && target != want) {
 		return nil, output.Errorf(output.CodeUpstream, "unexpected release tag %q", target)
 	}
+	data := map[string]any{}
+	if manager == "npm" && want == "" {
+		// Report what npm can deliver, not the GitHub release it may not have yet.
+		npmTag, err := a.npmLatest(ctx)
+		if err != nil {
+			return nil, err
+		}
+		data["github_latest"] = target
+		target = npmTag
+		tgtSV, _ = parseSemver(target)
+	}
 	available := !curOK || curSV.cmp(tgtSV) < 0
-	data := map[string]any{"current": current, "latest": target, "update_available": available, "path": exe}
+	maps.Copy(data, map[string]any{"current": current, "latest": target, "update_available": available, "path": exe})
 	if want != "" {
 		data["requested"] = want
 	}
