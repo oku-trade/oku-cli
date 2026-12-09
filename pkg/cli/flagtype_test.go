@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oku-trade/oku-cli/pkg/output"
 	urfave "github.com/urfave/cli/v3"
 )
 
@@ -264,5 +265,35 @@ func TestStaticFlagReadsMatchDeclaredTypes(t *testing.T) {
 	}
 	if reads < 30 {
 		t.Fatalf("audit found only %d reads; parser pattern broken", reads)
+	}
+}
+
+// The service path enforces each command's declared positional arity before
+// the handler runs, so a missing or stray positional is a USAGE error.
+func TestServiceCallEnforcesArity(t *testing.T) {
+	svc := NewService("test", os.Stderr, func(string) string { return "" })
+	svc.AllowMutations(true)
+	checked := 0
+	for path, h := range (&App{}).commandTable() {
+		if !svc.allowed(path, h) {
+			continue
+		}
+		var bad [][]string
+		if h.args.min > 0 {
+			bad = append(bad, make([]string, h.args.min-1))
+		}
+		if h.args.max != unlimitedArgs {
+			bad = append(bad, make([]string, h.args.max+1))
+		}
+		for _, positionals := range bad {
+			checked++
+			_, err := svc.Call(context.Background(), path, Globals{}, nil, positionals)
+			if err == nil || output.As(err).Code != output.CodeUsage {
+				t.Errorf("%s with %d positionals: got %v, want USAGE", path, len(positionals), err)
+			}
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("only %d arity cases checked", checked)
 	}
 }

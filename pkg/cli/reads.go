@@ -138,7 +138,11 @@ func (a *App) cmdMarketsFunding(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m, merr := e.market(p, coin); merr == nil {
+	m, err := e.market(p, coin)
+	if err != nil && output.As(err).Code != output.CodeNotFound {
+		return nil, err
+	}
+	if err == nil {
 		coin = m.Coin
 	}
 	now := e.app.Now()
