@@ -639,10 +639,17 @@ func TestMarketResolutionErrorSkipsReads(t *testing.T) {
 			if r.code == 0 || r.errCode() != "UPSTREAM_ERROR" {
 				t.Fatalf("want UPSTREAM_ERROR, got exit %d: %s", r.code, r.stdout)
 			}
+			sawMarkets := false
 			for _, c := range h.fake.calls[before:] {
+				if c == "GetMarkets" {
+					sawMarkets = true
+				}
 				if c == tc.forbidden {
 					t.Fatalf("%s sent after market resolution failed", c)
 				}
+			}
+			if !sawMarkets || !strings.Contains(r.stdout, "markets unavailable") {
+				t.Fatalf("want injected GetMarkets failure, calls=%v: %s", h.fake.calls[before:], r.stdout)
 			}
 		})
 	}
