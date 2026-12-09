@@ -678,7 +678,7 @@ func (e *env) loadRecord() (*resolved, *journal.Record, *journal.Journal, error)
 		return nil, nil, nil, err
 	}
 	if p.Name == "" {
-		return nil, nil, nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, nil, nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	j, err := openJournal(p)
 	if err != nil {
@@ -710,7 +710,7 @@ func (a *App) cmdOrdersReconcile(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	j, err := openJournal(p)
 	if err != nil {
