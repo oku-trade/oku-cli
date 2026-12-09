@@ -51,6 +51,26 @@ func normCoin(c string) (string, error) {
 	return c, nil
 }
 
+// resolveMarketCoin maps a user-supplied coin to its canonical market name.
+// An unknown market is a usage error: the price and funding endpoints answer
+// unknown coins with misleading 404/500 errors, so fail before calling them.
+// Other lookup failures fall through so the read endpoint can still be tried.
+func (e *env) resolveMarketCoin(p *resolved, coin string) (string, error) {
+	m, err := e.market(p, coin)
+	if err == nil {
+		return m.Coin, nil
+	}
+	if oe := output.As(err); oe != nil {
+		switch oe.Code {
+		case output.CodeNotFound:
+			return "", output.Errorf(output.CodeInvalidArgument, "unknown market %s; run `oku markets list` for valid coins", coin)
+		case output.CodeInvalidArgument:
+			return "", err
+		}
+	}
+	return coin, nil
+}
+
 func marketFilterFlags() []urfave.Flag {
 	return []urfave.Flag{&urfave.StringFlag{Name: "market", Usage: "filter by market, e.g. BTC"}}
 }
@@ -103,8 +123,8 @@ func (a *App) cmdMarketsQuote(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m, merr := e.market(p, coin); merr == nil {
-		coin = m.Coin
+	if coin, err = e.resolveMarketCoin(p, coin); err != nil {
+		return nil, err
 	}
 	var resp api.GetMarketPriceResponse
 	if err := e.perpsRead(p, "GetMarketPrice", map[string]string{"coin": coin}, &resp); err != nil {
@@ -140,8 +160,8 @@ func (a *App) cmdMarketsFunding(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m, merr := e.market(p, coin); merr == nil {
-		coin = m.Coin
+	if coin, err = e.resolveMarketCoin(p, coin); err != nil {
+		return nil, err
 	}
 	now := e.app.Now()
 	var hist api.GetMarketFundingHistoryResponse
