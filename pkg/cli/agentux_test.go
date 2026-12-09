@@ -276,3 +276,17 @@ func TestMCPServeBinaryStdio(t *testing.T) {
 		t.Fatalf("resources: %v", err)
 	}
 }
+
+// A tool call that omits or empties a required positional is refused with a
+// USAGE result instead of crashing the server.
+func TestMCPMissingPositionalIsUsageError(t *testing.T) {
+	h := newHarness(t)
+	h.enroll()
+	cs := mcpSession(t, MCPBackend{S: testService(h)}, false)
+	for _, args := range []map[string]any{{}, {"market": ""}} {
+		ok, env := callTool(t, cs, "markets_quote", args)
+		if ok || !strings.Contains(mustJSON(env), "USAGE") {
+			t.Errorf("markets_quote %v: ok=%v %v", args, ok, env)
+		}
+	}
+}

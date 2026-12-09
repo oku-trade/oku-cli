@@ -158,6 +158,8 @@ type handler struct {
 	// ending in doneEvent on success or an "error"/"expired" event on failure.
 	stream    bool
 	doneEvent string
+	// args is the accepted positional-argument count. The zero value accepts none.
+	args argSpec
 }
 
 func (a *App) commands() map[string]*handler {
@@ -211,9 +213,9 @@ func (a *App) commandTable() map[string]*handler {
 		"config path":        {summary: "Print config, credential and state paths", run: a.cmdConfigPath},
 		"config show":        {summary: "Show configuration (no secrets)", run: a.cmdConfigShow},
 		"profiles list":      {summary: "List profiles", run: a.cmdProfilesList},
-		"profiles add":       {summary: "Add a profile: profiles add NAME --account 0x.. [--api-url URL] [--default]", flags: profilesAddFlags, run: a.cmdProfilesAdd},
-		"profiles use":       {summary: "Set the default profile: profiles use NAME", run: a.cmdProfilesUse},
-		"profiles remove":    {summary: "Remove a profile without credentials: profiles remove NAME", run: a.cmdProfilesRemove},
+		"profiles add":       {summary: "Add a profile: profiles add NAME --account 0x.. [--api-url URL] [--default]", flags: profilesAddFlags, args: exactArgs(1), run: a.cmdProfilesAdd},
+		"profiles use":       {summary: "Set the default profile: profiles use NAME", args: exactArgs(1), run: a.cmdProfilesUse},
+		"profiles remove":    {summary: "Remove a profile without credentials: profiles remove NAME", args: exactArgs(1), run: a.cmdProfilesRemove},
 		"auth login":         {summary: "Authorize a Privy embedded-wallet agent on the Oku website", flags: authLoginFlags, run: a.cmdAuthLogin, stream: true, doneEvent: "authenticated"},
 		"auth status":        {summary: "Show Privy agent credential (--verify checks approval)", flags: authStatusFlags, run: a.cmdAuthStatus},
 		"auth unlock":        {summary: "Convert a passphrase-protected credential from an older release to the current format (one time, Linux)", run: a.cmdAuthUnlock},
@@ -222,8 +224,8 @@ func (a *App) commandTable() map[string]*handler {
 		"mcp serve":          {summary: "Run the MCP server on stdio (reads only unless --allow-mutations)", flags: mcpFlags, run: a.cmdMCPServe},
 		"auth logout":        {summary: "Log out and delete the local Privy agent credential", run: a.cmdAuthLogout},
 		"markets list":       {summary: "List perp markets", flags: marketFilterFlags, run: a.cmdMarketsList},
-		"markets quote":      {summary: "Mark, mid and oracle price: markets quote COIN", run: a.cmdMarketsQuote},
-		"markets funding":    {summary: "Funding rate history: markets funding COIN [--since 24h]", flags: fundingFlags, run: a.cmdMarketsFunding},
+		"markets quote":      {summary: "Mark, mid and oracle price: markets quote COIN", args: exactArgs(1), run: a.cmdMarketsQuote},
+		"markets funding":    {summary: "Funding rate history: markets funding COIN [--since 24h]", flags: fundingFlags, args: exactArgs(1), run: a.cmdMarketsFunding},
 		"account summary":    {summary: "Balances, margin and builder-fee status", run: a.cmdAccountSummary},
 		"positions leverage": {summary: "Prepare a leverage/margin-mode change (no submission): --market COIN --leverage N --mode cross|isolated", flags: leverageFlags, run: a.cmdPositionsLeverage},
 		"positions margin":   {summary: "Prepare an isolated margin add/remove (no submission): --market COIN --amount USDC", flags: marginFlags, run: a.cmdPositionsMargin},
@@ -240,14 +242,14 @@ func (a *App) commandTable() map[string]*handler {
 		"orders abandon":     {summary: "Cancel an unsigned server action so it can never execute", flags: statusFlags, run: a.cmdOrdersAbandon},
 		"fills list":         {summary: "Recent fills", flags: marketFilterFlags, run: a.cmdFillsList},
 		"docs list":          {summary: "List documentation bundled in this binary (offline)", run: a.cmdDocsList},
-		"docs show":          {summary: "Print a bundled document: docs show NAME", run: a.cmdDocsShow},
-		"docs search":        {summary: "Search bundled documentation: docs search TERMS... [--limit N]", flags: docsSearchFlags, run: a.cmdDocsSearch},
+		"docs show":          {summary: "Print a bundled document: docs show NAME", args: exactArgs(1), run: a.cmdDocsShow},
+		"docs search":        {summary: "Search bundled documentation: docs search TERMS... [--limit N]", flags: docsSearchFlags, args: argSpec{min: 1, max: unlimitedArgs}, run: a.cmdDocsSearch},
 		"docs commands":      {summary: "List commands of this binary; --markdown prints the full reference", flags: docsCommandsFlags, run: a.cmdDocsCommands},
-		"docs schema":        {summary: "Print JSON input schema: docs schema --command 'orders prepare' or --all", flags: docsSchemaFlags, run: a.cmdDocsSchema},
+		"docs schema":        {summary: "Print JSON input schema: docs schema --command 'orders prepare' or --all", flags: docsSchemaFlags, args: argSpec{max: unlimitedArgs}, run: a.cmdDocsSchema},
 		"skills list":        {summary: "List bundled agent skills", run: a.cmdSkillsList},
 		"skills install":     {summary: "Install skills: --target jcode|claude|codex or --dir PATH [--force]", flags: skillFlags, run: a.cmdSkillsInstall},
-		"rpc set":            {summary: "Save a chain RPC URL in the config file: rpc set CHAIN_ID URL (OKU_RPC_URL_<CHAINID> still overrides)", run: a.cmdRPCSet},
-		"rpc unset":          {summary: "Remove a saved chain RPC URL: rpc unset CHAIN_ID", run: a.cmdRPCUnset},
+		"rpc set":            {summary: "Save a chain RPC URL in the config file: rpc set CHAIN_ID URL (OKU_RPC_URL_<CHAINID> still overrides)", args: exactArgs(2), run: a.cmdRPCSet},
+		"rpc unset":          {summary: "Remove a saved chain RPC URL: rpc unset CHAIN_ID", args: exactArgs(1), run: a.cmdRPCUnset},
 		"rpc list":           {summary: "List configured chain RPCs and their source (env or config), URLs redacted", run: a.cmdRPCList},
 		"telemetry enable":   {summary: "Opt in to anonymous usage telemetry (off by default; DO_NOT_TRACK=1 always wins)", run: a.cmdTelemetryEnable},
 		"telemetry disable":  {summary: "Opt out of usage telemetry and delete the install ID", run: a.cmdTelemetryDisable},
@@ -374,6 +376,9 @@ func (a *App) commandTree(reqID string, jsonOut bool) *urfave.Command {
 			e := &env{app: a, cmd: newCheckedFlags(cmd, leaf.Flags), args: cmd.Args().Slice(), ctx: ctx, reqID: reqID, name: name}
 			e.g = globals{profile: cmd.String("profile"), network: cmd.String("network"), account: cmd.String("account"), json: cmd.Bool("json") || jsonOut, timeout: cmd.Duration("timeout")}
 			e.stream = h.stream && e.g.json
+			if err := h.args.check(h, len(e.args)); err != nil {
+				return &commandFailure{name, e.g.json, err, e.stream}
+			}
 			if cmd.IsSet("input") {
 				fail := func(err error) error { return &commandFailure{name, e.g.json, err, e.stream} }
 				if h.flags == nil || path == "auth login" || path == "auth logout" || path == "auth migrate" {
@@ -581,13 +586,6 @@ func hasJSONFlag(args []string) bool {
 
 func (e *env) requestCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(e.ctx, e.g.timeout)
-}
-
-func (e *env) positional(n int, usage string) ([]string, error) {
-	if len(e.args) != n {
-		return nil, output.Errorf(output.CodeUsage, "usage: oku %s", usage)
-	}
-	return e.args, nil
 }
 
 func (e *env) diag(format string, a ...any) {
