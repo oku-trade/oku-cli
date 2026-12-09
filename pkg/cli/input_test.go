@@ -86,3 +86,16 @@ func TestInputSchemasShareFlagValidation(t *testing.T) {
 		}
 	}
 }
+
+// Positional arguments have no option key, so they must work beside --input
+// (OKU-10133: markets funding COIN was unreachable through --input).
+func TestJSONInputKeepsPositionalArgs(t *testing.T) {
+	h := newHarness(t)
+	h.stdin = `{"api-url":"` + h.srv.URL + `"}`
+	if r := h.run("profiles", "add", "viainput", "--account", acct, "--input", "-", "--json"); r.code != 0 {
+		t.Fatalf("positional with --input: %s %s", r.stdout, r.stderr)
+	}
+	if r := h.run("profiles", "use", "viainput", "--json"); r.code != 0 {
+		t.Fatalf("profile not created: %s", r.stdout)
+	}
+}
