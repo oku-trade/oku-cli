@@ -93,14 +93,14 @@ func (s semver) cmp(o semver) int {
 func managedBy(exe string) (string, string) {
 	p := filepath.ToSlash(exe)
 	switch {
-	case strings.Contains(p, "/mise/installs/"):
-		return "mise", "upgrade with: mise up github:oku-trade/oku-cli"
 	case strings.Contains(p, "/nix/store/"):
 		return "nix", "this binary is managed by Nix; upgrade through your flake or nix profile (nix profile upgrade oku)"
 	case strings.Contains(p, "/Cellar/"):
 		return "homebrew", "this binary is managed by Homebrew; upgrade with brew"
 	case strings.Contains(p, "/node_modules/@gfxlabs/oku-cli-") && strings.HasSuffix(p, "/bin/oku"):
 		return "npm", "this binary is managed by npm; upgrade with npm update -g @gfxlabs/oku-cli"
+	case strings.Contains(p, "/mise/installs/"):
+		return "mise", "upgrade with: mise up github:oku-trade/oku-cli"
 	case runtime.GOOS == "linux" && (p == "/usr/bin/oku" || p == "/bin/oku"):
 		return "system package", "this binary is installed system-wide; upgrade through your AUR helper, apt or dnf"
 	}

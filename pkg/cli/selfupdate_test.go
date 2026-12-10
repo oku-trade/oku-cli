@@ -304,7 +304,7 @@ func TestSelfUpdateCheckNpmUsesNpmLatest(t *testing.T) {
 	t.Cleanup(npm.Close)
 	old := selfExecutable
 	selfExecutable = func() (string, error) {
-		return "/usr/lib/node_modules/@gfxlabs/oku-cli/node_modules/@gfxlabs/oku-cli-linux-x64/bin/oku", nil
+		return "/home/user/.local/share/mise/installs/node/22.0.0/lib/node_modules/@gfxlabs/oku-cli/node_modules/@gfxlabs/oku-cli-linux-x64/bin/oku", nil
 	}
 	t.Cleanup(func() { selfExecutable = old })
 	var out bytes.Buffer
