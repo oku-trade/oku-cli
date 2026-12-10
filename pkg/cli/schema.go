@@ -77,6 +77,7 @@ func fields(h *handler) []inputField {
 
 // InputSchema returns the draft 2020-12 schema generated from live command flags.
 func InputSchema(path string) (map[string]any, error) {
+	const mainnetWETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
 	h, ok := (&App{}).commandTable()[path]
 	if !ok || h.flags == nil {
 		return nil, fmt.Errorf("no input schema for %q", path)
@@ -125,9 +126,29 @@ func InputSchema(path string) (map[string]any, error) {
 			case "account":
 				example[f.Name] = "0x000000000000000000000000000000000000dEaD"
 			case "chain":
-				example[f.Name] = "42161"
-			case "token":
-				example[f.Name] = "0x912CE59144191C1204E64559FE8253a0e49E6548"
+				// Ethereum mainnet: Morpho Bundler3, Euler and Uniswap
+				// liquidity are all deployed there.
+				example[f.Name] = "1"
+			case "token", "amount-token":
+				example[f.Name] = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" // USDC
+			case "token0":
+				example[f.Name] = mainnetWETH
+			case "token1":
+				example[f.Name] = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" // USDC
+			case "fee":
+				example[f.Name] = 500
+			case "vault":
+				example[f.Name] = "0xBEEF01735c132Ada46AA9aA4c54623cAA92A64CB" // Steakhouse USDC
+			case "deposit":
+				example[f.Name] = "100"
+			case "target-leverage":
+				example[f.Name] = "2"
+			case "percent":
+				example[f.Name] = "50"
+			case "token-id":
+				example[f.Name] = "1"
+			case "tx-hash":
+				example[f.Name] = "0x" + strings.Repeat("0", 64)
 			case "order":
 				example[f.Name] = "so-example"
 			}
@@ -143,7 +164,22 @@ func InputSchema(path string) (map[string]any, error) {
 	if path == "orders modify" {
 		example["price"] = "60000"
 	}
-	if path == "swap orders create" {
+
+	switch path {
+	case "earn prepare":
+		example["deposit"] = "100"
+	case "borrow prepare", "loop open", "loop adjust", "loop unwind":
+		example["market"] = "0x64d65c9a2d91c36d56fbc42d69e979335320169b3df63bf92789e2c8883fcc64"
+		if path == "borrow prepare" {
+			example["supply-collateral"] = "0.01"
+		}
+		if path == "loop adjust" {
+			example["target-leverage"] = "2"
+		}
+	case "lp open prepare":
+		example["range-percent"] = "5"
+	case "swap orders create":
+		example["token"] = mainnetWETH
 		example["all"] = true
 		example["stop-loss-pct"] = "10"
 	}
