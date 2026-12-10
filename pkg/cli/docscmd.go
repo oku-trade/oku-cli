@@ -29,6 +29,9 @@ func docsSchemaFlags() []urfave.Flag {
 func (a *App) cmdDocsSchema(e *env) (*result, error) {
 	path := e.cmd.String("command")
 	if len(e.args) > 0 {
+		if path != "" {
+			return nil, output.Errorf(output.CodeUsage, "give the command as arguments or --command, not both")
+		}
 		path = strings.Join(e.args, " ")
 	}
 	if e.cmd.Bool("all") {
@@ -69,10 +72,7 @@ func (a *App) cmdDocsList(e *env) (*result, error) {
 }
 
 func (a *App) cmdDocsShow(e *env) (*result, error) {
-	args, err := e.positional(1, "docs show NAME")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	b, err := docs.Bundled().Show(args[0])
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, output.Errorf(output.CodeNotFound, "no bundled document %q", args[0]).WithDetail("hint", "run 'oku docs list'")
@@ -84,9 +84,6 @@ func (a *App) cmdDocsShow(e *env) (*result, error) {
 }
 
 func (a *App) cmdDocsSearch(e *env) (*result, error) {
-	if len(e.args) == 0 {
-		return nil, output.Errorf(output.CodeUsage, "usage: oku docs search TERMS...")
-	}
 	q := ""
 	for i, s := range e.args {
 		if i > 0 {
