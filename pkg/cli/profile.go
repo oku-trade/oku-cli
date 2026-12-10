@@ -163,10 +163,7 @@ func profilesAddFlags() []urfave.Flag {
 }
 
 func (a *App) cmdProfilesAdd(e *env) (*result, error) {
-	args, err := e.positional(1, "profiles add NAME --account 0x... [--api-url URL] [--default]")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	name := args[0]
 	if !config.ValidName(name) {
 		return nil, output.Errorf(output.CodeInvalidArgument, "invalid profile name %q", name)
@@ -208,10 +205,7 @@ func (a *App) cmdProfilesAdd(e *env) (*result, error) {
 }
 
 func (a *App) cmdProfilesUse(e *env) (*result, error) {
-	args, err := e.positional(1, "profiles use NAME")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	f, err := config.Load()
 	if err != nil {
 		return nil, output.Wrap(output.CodeConfigError, err, "loading config")
@@ -228,10 +222,7 @@ func (a *App) cmdProfilesUse(e *env) (*result, error) {
 }
 
 func (a *App) cmdProfilesRemove(e *env) (*result, error) {
-	args, err := e.positional(1, "profiles remove NAME")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	name := args[0]
 	if _, err := auth.LoadPrivyMetadata(name); !errors.Is(err, auth.ErrNoCredentials) {
 		return nil, output.Errorf(output.CodeConflict, "profile %q has stored Privy credentials; run 'oku auth logout --profile %s' first", name, name)

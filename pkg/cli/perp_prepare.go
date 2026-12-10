@@ -80,9 +80,6 @@ func cancelTWAPFlags() []urfave.Flag {
 // preparePerp resolves external metadata once and persists the approved plan.
 // It never unlocks credentials or sends an action to the exchange.
 func (e *env) preparePerp(fill func(*trading.Intent, *api.Market) error) (res *result, err error) {
-	if len(e.args) != 0 {
-		return nil, output.Errorf(output.CodeUsage, "unexpected arguments %v", e.args)
-	}
 	p, err := e.profile()
 	if err != nil {
 		return nil, err

@@ -107,7 +107,7 @@ oku orders prepare --input - --json <<'JSON'
 JSON
 ```
 
-Only command-specific options belong in the object, without `--`. Keep `--profile`, `--json`, and other globals as flags. No positional arguments or command flags may accompany `--input`. Unknown keys, wrong types, trailing values, and inputs over 1 MiB fail with USAGE. Commands without flags and interactive login/logout do not accept it. `drafts repair --stdin` cannot share stdin with `--input -`.
+Only command-specific options belong in the object, without `--`. Keep `--profile`, `--json`, and other globals as flags. Positional arguments such as `COIN` stay on the command line (`oku markets funding BTC --input -`); command flags may not accompany `--input`. Unknown keys, wrong types, trailing values, and inputs over 1 MiB fail with USAGE. Commands without flags and interactive login/logout do not accept it. `drafts repair --stdin` cannot share stdin with `--input -`.
 
 Global flags work before or after a command. Use `--` to end flag parsing.
 

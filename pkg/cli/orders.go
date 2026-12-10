@@ -159,9 +159,6 @@ func (a *App) cmdOrdersPrepare(e *env) (*result, error) {
 	if usesAdvancedOrder(e) {
 		return a.cmdAdvancedOrderPrepare(e)
 	}
-	if len(e.args) != 0 {
-		return nil, output.Errorf(output.CodeUsage, "unexpected arguments %v", e.args)
-	}
 	p, err := e.profile()
 	if err != nil {
 		return nil, err

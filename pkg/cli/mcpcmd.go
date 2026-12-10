@@ -87,9 +87,6 @@ func (b MCPBackend) Call(ctx context.Context, path string, g mcp.Globals, opts m
 // cmdMCPServe runs the stdio MCP server. The process stdout is reserved for
 // protocol frames, so this command writes nothing else there.
 func (a *App) cmdMCPServe(e *env) (*result, error) {
-	if len(e.args) != 0 {
-		return nil, output.Errorf(output.CodeUsage, "unexpected arguments %v", e.args)
-	}
 	if e.g.json {
 		return nil, output.Errorf(output.CodeUsage, "--json is not supported by mcp serve; stdout is the MCP protocol stream")
 	}

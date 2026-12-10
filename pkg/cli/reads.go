@@ -95,10 +95,7 @@ func (a *App) cmdMarketsList(e *env) (*result, error) {
 }
 
 func (a *App) cmdMarketsQuote(e *env) (*result, error) {
-	args, err := e.positional(1, "markets quote COIN")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	coin, err := normCoin(args[0])
 	if err != nil {
 		return nil, err
@@ -134,10 +131,7 @@ func fundingFlags() []urfave.Flag {
 }
 
 func (a *App) cmdMarketsFunding(e *env) (*result, error) {
-	args, err := e.positional(1, "markets funding COIN [--since 24h]")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	coin, err := normCoin(args[0])
 	if err != nil {
 		return nil, err
