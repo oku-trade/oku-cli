@@ -51,6 +51,10 @@ func normCoin(c string) (string, error) {
 	return c, nil
 }
 
+func unknownMarketError(coin string) error {
+	return output.Errorf(output.CodeInvalidArgument, "unknown market %s; run `oku markets list` for valid coins", coin)
+}
+
 func marketFilterFlags() []urfave.Flag {
 	return []urfave.Flag{&urfave.StringFlag{Name: "market", Usage: "filter by market, e.g. BTC"}}
 }
@@ -106,6 +110,8 @@ func (a *App) cmdMarketsQuote(e *env) (*result, error) {
 	}
 	if err == nil {
 		coin = m.Coin
+	} else {
+		return nil, unknownMarketError(coin)
 	}
 	var resp api.GetMarketPriceResponse
 	if err := e.perpsRead(p, "GetMarketPrice", map[string]string{"coin": coin}, &resp); err != nil {
@@ -144,6 +150,8 @@ func (a *App) cmdMarketsFunding(e *env) (*result, error) {
 	}
 	if err == nil {
 		coin = m.Coin
+	} else {
+		return nil, unknownMarketError(coin)
 	}
 	now := e.app.Now()
 	var hist api.GetMarketFundingHistoryResponse
