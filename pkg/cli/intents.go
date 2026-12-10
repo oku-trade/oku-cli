@@ -26,7 +26,7 @@ func (a *App) cmdOrdersIntents(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	if e.cmd.Int("limit") < 0 {
 		return nil, output.Errorf(output.CodeInvalidArgument, "--limit must be 0 or more")

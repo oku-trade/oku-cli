@@ -100,7 +100,7 @@ func (a *App) cmdAuthMigrate(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	if e.cmd.String("to") == "" {
 		return nil, output.Errorf(output.CodeUsage, "--to file|keyring is required")

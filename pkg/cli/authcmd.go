@@ -35,7 +35,7 @@ func (a *App) cmdAuthUnlock(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	release, err := auth.LockProfile(p.Name)
 	if err != nil {
@@ -351,7 +351,7 @@ func (a *App) cmdAuthStatus(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	// Plain status is a diagnostic. Only --verify may request authorization.
 	var md *auth.Metadata
@@ -391,7 +391,7 @@ func (a *App) cmdAuthLogout(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	release, err := auth.LockProfile(p.Name)
 	if err != nil {

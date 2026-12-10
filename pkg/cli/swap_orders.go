@@ -395,7 +395,7 @@ func (a *App) cmdSwapOrdersList(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	j, err := openJournal(p)
 	if err != nil {
@@ -444,7 +444,7 @@ func (a *App) cmdSwapOrdersCancel(e *env) (*result, error) {
 		return nil, err
 	}
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected")
+		return nil, output.Errorf(output.CodeProfileNotFound, "no profile selected; run oku auth login")
 	}
 	j, err := openJournal(p)
 	if err != nil {
