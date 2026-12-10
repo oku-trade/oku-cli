@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/oku-trade/oku-cli/pkg/config"
 )
 
 // The executable dispatch boundary owns strict JSON parsing and flag parity.
@@ -84,5 +86,54 @@ func TestInputSchemasShareFlagValidation(t *testing.T) {
 		if _, err := newMapFlags(h, example); err != nil {
 			t.Fatalf("%s example: %v", path, err)
 		}
+	}
+}
+
+// Positional arguments have no option key, so they must work beside --input
+// (OKU-10133: markets funding COIN was unreachable through --input).
+func TestJSONInputKeepsPositionalArgs(t *testing.T) {
+	h := newHarness(t)
+	h.stdin = `{"api-url":"` + h.srv.URL + `"}`
+	if r := h.run("profiles", "add", "viainput", "--account", acct, "--input", "-", "--json"); r.code != 0 {
+		t.Fatalf("positional with --input: %s %s", r.stdout, r.stderr)
+	}
+	f, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.Profiles["viainput"]; p == nil || p.APIURL != h.srv.URL {
+		t.Fatalf("api_url from stdin JSON not applied: %+v", p)
+	}
+	if r := h.run("profiles", "use", "viainput", "--json"); r.code != 0 {
+		t.Fatalf("profile not created: %s", r.stdout)
+	}
+
+	h.enroll()
+	h.stdin = `{"since":"1h"}`
+	if r := h.run("markets", "funding", "BTC", "--input", "-", "--json"); r.code != 0 {
+		t.Fatalf("markets funding COIN --input: %s %s", r.stdout, r.stderr)
+	}
+	h.stdin = `{"since":"1h"}`
+	if r := h.run("markets", "funding", "BTC", "--since", "2h", "--input", "-", "--json"); r.errCode() != "USAGE" {
+		t.Fatalf("flag plus --input with positional: %s", r.stdout)
+	}
+}
+
+func TestStrayPositionalRejected(t *testing.T) {
+	h := newHarness(t)
+	h.enroll()
+	for _, args := range [][]string{
+		{"markets", "list", "stray"},
+		{"markets", "funding"},
+		{"markets", "funding", "BTC", "ETH"},
+		{"docs", "search"},
+	} {
+		if r := h.run(append(args, "--json")...); r.errCode() != "USAGE" {
+			t.Errorf("%v: want USAGE, got %s", args, r.stdout)
+		}
+	}
+	h.stdin = `{}`
+	if r := h.run("markets", "list", "stray", "--input", "-", "--json"); r.errCode() != "USAGE" {
+		t.Errorf("stray positional with --input: %s", r.stdout)
 	}
 }

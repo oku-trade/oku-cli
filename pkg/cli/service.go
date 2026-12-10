@@ -143,6 +143,9 @@ func (s *Service) Call(ctx context.Context, path string, g Globals, flags map[st
 	}
 	e := &env{app: s.app, cmd: newCheckedFlags(src, declared), args: args, ctx: ctx,
 		g: globals{profile: g.Profile, network: g.Network, account: g.Account, json: true, timeout: g.Timeout, inProcess: true}}
+	if err := h.args.check(h, len(e.args)); err != nil {
+		return nil, output.As(err)
+	}
 	res, err := runChecked(h, e)
 	if err != nil {
 		return nil, output.As(err)

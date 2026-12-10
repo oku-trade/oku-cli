@@ -100,3 +100,29 @@ func runChecked(h *handler, e *env) (res *result, err error) {
 	}()
 	return h.run(e)
 }
+
+// unlimitedArgs is the argSpec max for a command that takes any number of
+// positional arguments.
+const unlimitedArgs = -1
+
+// argSpec bounds how many positional arguments a command accepts.
+type argSpec struct{ min, max int }
+
+func exactArgs(n int) argSpec { return argSpec{min: n, max: n} }
+
+func (s argSpec) check(h *handler, got int) error {
+	if got >= s.min && (s.max == unlimitedArgs || got <= s.max) {
+		return nil
+	}
+	return output.Errorf(output.CodeUsage, "unexpected positional arguments (got %d, want %s): %s", got, s.describe(), h.summary)
+}
+
+func (s argSpec) describe() string {
+	switch {
+	case s.max == unlimitedArgs:
+		return fmt.Sprintf("at least %d", s.min)
+	case s.min == s.max:
+		return fmt.Sprintf("%d", s.min)
+	}
+	return fmt.Sprintf("%d to %d", s.min, s.max)
+}

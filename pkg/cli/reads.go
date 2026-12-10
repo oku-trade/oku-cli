@@ -91,10 +91,7 @@ func (a *App) cmdMarketsList(e *env) (*result, error) {
 }
 
 func (a *App) cmdMarketsQuote(e *env) (*result, error) {
-	args, err := e.positional(1, "markets quote COIN")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	coin, err := normCoin(args[0])
 	if err != nil {
 		return nil, err
@@ -103,7 +100,11 @@ func (a *App) cmdMarketsQuote(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m, merr := e.market(p, coin); merr == nil {
+	m, err := e.market(p, coin)
+	if err != nil && output.As(err).Code != output.CodeNotFound {
+		return nil, err
+	}
+	if err == nil {
 		coin = m.Coin
 	}
 	var resp api.GetMarketPriceResponse
@@ -124,10 +125,7 @@ func fundingFlags() []urfave.Flag {
 }
 
 func (a *App) cmdMarketsFunding(e *env) (*result, error) {
-	args, err := e.positional(1, "markets funding COIN [--since 24h]")
-	if err != nil {
-		return nil, err
-	}
+	args := e.args
 	coin, err := normCoin(args[0])
 	if err != nil {
 		return nil, err
@@ -140,7 +138,11 @@ func (a *App) cmdMarketsFunding(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m, merr := e.market(p, coin); merr == nil {
+	m, err := e.market(p, coin)
+	if err != nil && output.As(err).Code != output.CodeNotFound {
+		return nil, err
+	}
+	if err == nil {
 		coin = m.Coin
 	}
 	now := e.app.Now()

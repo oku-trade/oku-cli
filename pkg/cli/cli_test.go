@@ -50,6 +50,8 @@ type fakeOku struct {
 	// maxReconcile is the largest ReconcileActions batch seen.
 	maxReconcile int
 	calls        []string
+	// marketsDown makes GetMarkets fail with a non-not-found upstream error.
+	marketsDown bool
 }
 
 func newFake(t *testing.T) (*fakeOku, *httptest.Server) {
@@ -136,6 +138,10 @@ func (f *fakeOku) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(map[string]any{"valid": valid, "status": status})
 	case "GetMarkets":
+		if f.marketsDown {
+			fail(503, "unavailable", "markets unavailable")
+			return
+		}
 		switch body["coin"] {
 		case "xyz:RKLB":
 			reply(map[string]any{"markets": []map[string]any{{"coin": "xyz:RKLB", "szDecimals": 2, "maxLeverage": 10, "onlyIsolated": true, "assetId": 110062, "markPx": "54.86", "midPx": "54.852"}}})
@@ -146,6 +152,8 @@ func (f *fakeOku) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(map[string]any{"markets": []map[string]any{{"coin": "BTC", "szDecimals": 5, "maxLeverage": 40, "assetId": 0, "markPx": "50000.0", "midPx": "50000.5", "funding": "0.00001"}}})
+	case "GetMarketFundingHistory":
+		reply(map[string]any{"rates": []map[string]any{{"time": "1", "fundingRate": "0.0001", "premium": "0"}}})
 	case "GetMarketPrice":
 		if body["coin"] == "xyz:RKLB" {
 			reply(map[string]any{"coin": "xyz:RKLB", "markPx": "54.86", "midPx": "54.852", "oraclePx": "54.85"})
@@ -607,6 +615,43 @@ func TestHIP3BareSymbolResolves(t *testing.T) {
 	}
 	if r := h.run("markets", "list", "--market", "NOPE", "--json"); r.errCode() != "NOT_FOUND" {
 		t.Fatalf("unknown market: %s", r.stdout)
+	}
+}
+
+// A market lookup that fails for a reason other than NOT_FOUND must stop
+// markets quote and markets funding before their price or history read.
+func TestMarketResolutionErrorSkipsReads(t *testing.T) {
+	cases := []struct {
+		name      string
+		args      []string
+		forbidden string
+	}{
+		{"quote", []string{"markets", "quote", "BTC", "--json"}, "GetMarketPrice"},
+		{"funding", []string{"markets", "funding", "BTC", "--json"}, "GetMarketFundingHistory"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enroll()
+			h.fake.marketsDown = true
+			before := len(h.fake.calls)
+			r := h.run(tc.args...)
+			if r.code == 0 || r.errCode() != "UPSTREAM_ERROR" {
+				t.Fatalf("want UPSTREAM_ERROR, got exit %d: %s", r.code, r.stdout)
+			}
+			sawMarkets := false
+			for _, c := range h.fake.calls[before:] {
+				if c == "GetMarkets" {
+					sawMarkets = true
+				}
+				if c == tc.forbidden {
+					t.Fatalf("%s sent after market resolution failed", c)
+				}
+			}
+			if !sawMarkets || !strings.Contains(r.stdout, "markets unavailable") {
+				t.Fatalf("want injected GetMarkets failure, calls=%v: %s", h.fake.calls[before:], r.stdout)
+			}
+		})
 	}
 }
 

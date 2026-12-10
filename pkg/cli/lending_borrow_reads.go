@@ -54,6 +54,10 @@ func (a *App) cmdBorrowMarkets(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
+	limit, err := checkListLimit(e.cmd.Int("limit"))
+	if err != nil {
+		return nil, err
+	}
 	loan, coll := strings.ToLower(str(e, "loan-token")), strings.ToLower(str(e, "collateral-token"))
 	for _, v := range []string{loan, coll} {
 		if v != "" && !onchain.ValidAddress(v) {
@@ -78,8 +82,8 @@ func (a *App) cmdBorrowMarkets(e *env) (*result, error) {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].size > out[j].size })
-	if n := e.cmd.Int("limit"); n > 0 && len(out) > n {
-		out = out[:n]
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return &result{data: map[string]any{"markets": out}, human: func(w io.Writer) {
 		tw := newTable(w)
