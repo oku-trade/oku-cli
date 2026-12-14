@@ -204,7 +204,7 @@ func (a *App) commandTable() map[string]*handler {
 		"bridge reconcile":   {summary: "Attach and verify a recovered bridge transaction hash", flags: reconcileFlags, run: a.cmdBridgeReconcile},
 		"bridge abandon":     {summary: "Close an unresolved bridge whose source step the chain proves was never broadcast", flags: abandonFlags, run: a.cmdBridgeAbandon},
 		"version":            {summary: "Print version information", run: a.cmdVersion},
-		"self-update":        {summary: "Upgrade this binary from the latest GitHub release (--check to only compare)", flags: selfUpdateFlags, run: a.cmdSelfUpdate},
+		"self-update":        {summary: "Upgrade this binary from the latest GitHub release (--check to only compare; for npm installs, reports the npm latest)", flags: selfUpdateFlags, run: a.cmdSelfUpdate},
 		"autoupdate enable":  {summary: "Opt in to background self-update (and skill refresh) at most once per interval (default 24h)", flags: autoUpdateEnableFlags, run: a.cmdAutoUpdateEnable},
 		"autoupdate disable": {summary: "Turn off background self-update", run: a.cmdAutoUpdateDisable},
 		"autoupdate status":  {summary: "Show the auto-update setting, last check and last result", run: a.cmdAutoUpdateStatus},
