@@ -106,7 +106,11 @@ func (a *App) cmdDoctor(e *env) (*result, error) {
 	if err != nil {
 		add("profile", false, output.As(err).Message)
 	} else {
-		add("profile", true, fmt.Sprintf("%s (%s, %s)", orDash(p.Name), p.Network, p.APIURL))
+		if p.Name == "" {
+			add("profile", false, fmt.Sprintf("no profile enrolled (%s, %s); run oku auth login", p.Network, p.APIURL))
+		} else {
+			add("profile", true, fmt.Sprintf("%s (%s, %s)", p.Name, p.Network, p.APIURL))
+		}
 		var mk api.GetMarketsResponse
 		if err := e.perpsRead(p, "GetMarkets", map[string]string{"coin": "BTC"}, &mk); err != nil {
 			add("oku_api", false, output.As(err).Message)
