@@ -155,7 +155,7 @@ func (a *App) npmLatest(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c := &ghClient{http: &http.Client{}}
+	c := &ghClient{http: &http.Client{}, upstream: npmUpstream}
 	body, err := c.get(ctx, base+"/-/package/@gfxlabs%2foku-cli/dist-tags", "application/json", 1<<20)
 	if err != nil {
 		return "", err
@@ -194,9 +194,20 @@ type ghRelease struct {
 	Assets     []ghAsset `json:"assets"`
 }
 
+// upstreamName labels errors from a ghClient, which also serves the npm registry.
+type upstreamName struct {
+	name, notFound, forbidden string
+}
+
+var (
+	githubUpstream = upstreamName{"GitHub", "no such public release for " + selfUpdateRepo, "; check API rate limits or set GITHUB_TOKEN"}
+	npmUpstream    = upstreamName{"npm registry", "no such package", ""}
+)
+
 type ghClient struct {
 	base, token string
 	http        *http.Client
+	upstream    upstreamName
 }
 
 func (c *ghClient) get(ctx context.Context, u, accept string, limit int64) ([]byte, error) {
@@ -212,25 +223,25 @@ func (c *ghClient) get(ctx context.Context, u, accept string, limit int64) ([]by
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, output.Wrap(output.CodeUpstreamTimeout, err, "GitHub request")
+			return nil, output.Wrap(output.CodeUpstreamTimeout, err, c.upstream.name+" request")
 		}
-		return nil, output.Wrap(output.CodeUpstream, err, "GitHub request")
+		return nil, output.Wrap(output.CodeUpstream, err, c.upstream.name+" request")
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, output.Errorf(output.CodeNotFound, "GitHub returned 404 (no such public release for %s)", selfUpdateRepo)
+		return nil, output.Errorf(output.CodeNotFound, "%s returned 404 (%s)", c.upstream.name, c.upstream.notFound)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, output.Errorf(output.CodeUpstream, "GitHub returned %d; check API rate limits or set GITHUB_TOKEN", resp.StatusCode)
+		return nil, output.Errorf(output.CodeUpstream, "%s returned %d%s", c.upstream.name, resp.StatusCode, c.upstream.forbidden)
 	case resp.StatusCode != http.StatusOK:
-		return nil, output.Errorf(output.CodeUpstream, "GitHub returned %d", resp.StatusCode)
+		return nil, output.Errorf(output.CodeUpstream, "%s returned %d", c.upstream.name, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, output.Wrap(output.CodeUpstream, err, "GitHub download")
+		return nil, output.Wrap(output.CodeUpstream, err, c.upstream.name+" download")
 	}
 	if int64(len(body)) > limit {
-		return nil, output.Errorf(output.CodeUpstream, "GitHub response exceeds %d bytes", limit)
+		return nil, output.Errorf(output.CodeUpstream, "%s response exceeds %d bytes", c.upstream.name, limit)
 	}
 	return body, nil
 }
@@ -360,7 +371,7 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 	if err != nil {
 		return nil, err
 	}
-	gh := &ghClient{base: base, token: a.githubToken(), http: &http.Client{}}
+	gh := &ghClient{base: base, token: a.githubToken(), http: &http.Client{}, upstream: githubUpstream}
 	rel, err := gh.release(ctx, want)
 	if err != nil {
 		return nil, err
@@ -373,11 +384,19 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 	data := map[string]any{}
 	if manager == "npm" && want == "" {
 		// Report what npm can deliver, not the GitHub release it may not have yet.
+		data["github_latest"] = target
 		npmTag, err := a.npmLatest(ctx)
 		if err != nil {
-			return nil, err
+			// Non-check runs never reach here (package-managed binaries are refused
+			// earlier). The GitHub release was read, so --check still reports it. What npm
+			// can deliver is unknown, so latest and update_available are omitted.
+			warning := "could not read the npm latest version: " + err.Error()
+			data["warning"] = warning
+			data["current"], data["path"], data["managed_by"] = current, exe, manager
+			return &result{data: data, human: func(w io.Writer) {
+				fmt.Fprintf(w, "current: %s\ngithub:  %s\nwarning: %s\n", current, target, warning)
+			}}, nil
 		}
-		data["github_latest"] = target
 		target = npmTag
 		tgtSV, _ = parseSemver(target)
 	}

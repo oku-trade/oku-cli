@@ -1046,7 +1046,7 @@ Remove a saved chain RPC URL: rpc unset CHAIN_ID
 
 ## `oku self-update`
 
-Upgrade this binary from the latest GitHub release (--check to only compare)
+Upgrade this binary from the latest GitHub release (--check to only compare; for npm installs, reports the npm latest)
 
 ### Options
 

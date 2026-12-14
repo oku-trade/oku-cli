@@ -318,6 +318,12 @@ func TestSelfUpdateCheckNpmUsesNpmLatest(t *testing.T) {
 			}
 			return ""
 		}}
+	var human bytes.Buffer
+	ha := *a
+	ha.Stdout = &human
+	if code := ha.Run([]string{"self-update", "--check"}); code != 0 || !strings.Contains(human.String(), "latest:  v0.0.12") || !strings.Contains(human.String(), "already up to date") {
+		t.Fatalf("human output (code %d): %q", code, human.String())
+	}
 	if code := a.Run([]string{"self-update", "--json", "--check"}); code != 0 {
 		t.Fatalf("code %d: %s", code, out.String())
 	}
@@ -329,5 +335,36 @@ func TestSelfUpdateCheckNpmUsesNpmLatest(t *testing.T) {
 	}
 	if env.Data["latest"] != "v0.0.12" || env.Data["update_available"] != false || env.Data["github_latest"] != "v0.0.13" {
 		t.Fatalf("%v", env.Data)
+	}
+}
+
+func TestSelfUpdateCheckNpmRegistryFailureWarns(t *testing.T) {
+	f := &fakeRelease{tag: "v0.0.13", sums: goodSums("v0.0.13")}
+	gh := f.server(t)
+	npm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
+	t.Cleanup(npm.Close)
+	old := selfExecutable
+	selfExecutable = func() (string, error) {
+		return "/usr/lib/node_modules/@gfxlabs/oku-cli/node_modules/@gfxlabs/oku-cli-linux-x64/bin/oku", nil
+	}
+	t.Cleanup(func() { selfExecutable = old })
+	var out bytes.Buffer
+	a := &App{Stdout: &out, Stderr: io.Discard, Stdin: strings.NewReader(""), Version: "v0.0.12",
+		Getenv: func(k string) string {
+			switch k {
+			case "OKU_GITHUB_API_URL":
+				return gh.URL
+			case "OKU_NPM_REGISTRY_URL":
+				return npm.URL
+			}
+			return ""
+		}}
+	if code := a.Run([]string{"self-update", "--check"}); code != 0 {
+		t.Fatalf("code %d: %s", code, out.String())
+	}
+	for _, want := range []string{"github:  v0.0.13", "warning: could not read the npm latest version: NOT_FOUND: npm registry returned 404"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %q", want, out.String())
+		}
 	}
 }
