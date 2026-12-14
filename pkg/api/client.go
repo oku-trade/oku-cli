@@ -140,15 +140,14 @@ func (c *Client) call(ctx context.Context, h handler, reqBody, respBody any, aut
 		accountv2connect.NewPerpsServiceClient(cc),
 		accountv1connect.NewAuthServiceClient(cc),
 		fundsClients{
-			history:     accountv1connect.NewOrderHistoryServiceClient(cc),
-			swap:        accountv2connect.NewSimpleSwapServiceV2Client(cc),
-			bridge:      accountv2connect.NewBridgeServiceClient(cc),
-			onchain:     accountv2connect.NewOnchainServiceClient(cc),
-			token:       accountv2connect.NewTokenServiceClient(cc),
-			portfolio:   accountv2connect.NewPortfolioServiceClient(cc),
-			lending:     accountv2connect.NewLendingServiceClient(cc),
-			competition: accountv2connect.NewCompetitionServiceClient(cc),
-			merkl:       accountv2connect.NewMerklServiceClient(cc),
+			history:   accountv1connect.NewOrderHistoryServiceClient(cc),
+			swap:      accountv2connect.NewSimpleSwapServiceV2Client(cc),
+			bridge:    accountv2connect.NewBridgeServiceClient(cc),
+			onchain:   accountv2connect.NewOnchainServiceClient(cc),
+			token:     accountv2connect.NewTokenServiceClient(cc),
+			portfolio: accountv2connect.NewPortfolioServiceClient(cc),
+			lending:   accountv2connect.NewLendingServiceClient(cc),
+			merkl:     accountv2connect.NewMerklServiceClient(cc),
 		},
 		body, hdr)
 	if err != nil {
