@@ -333,16 +333,14 @@ func maxLossFraction(e *env) float64 {
 	return float64(defaultMaxLossBps) / 10_000
 }
 func (a *App) routeInputs(e *env, kind string, prepare bool) (*resolvedWallet, *api.Client, routeQuote, error) {
-	var w *resolvedWallet
-	var err error
-	w, err = agentWalletMetadata(e)
+	p, err := e.profile()
 	if err != nil {
-		if prepare || str(e, "recipient") == "" {
+		return nil, nil, routeQuote{}, err
+	}
+	w, err := agentWalletMetadataFor(p, e.g.account, e.loadMetadata)
+	if err != nil {
+		if prepare || str(e, "recipient") == "" || p.Name == "" {
 			return nil, nil, routeQuote{}, err
-		}
-		p, profileErr := e.profile()
-		if profileErr != nil {
-			return nil, nil, routeQuote{}, profileErr
 		}
 		if !onchain.ValidAddress(p.Account) {
 			return nil, nil, routeQuote{}, output.Errorf(output.CodeAccountRequired, "quote profile needs an EVM account")

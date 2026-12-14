@@ -138,12 +138,8 @@ func (a *App) cmdAuthLogin(e *env) (*result, error) {
 	// save it only after the login succeeds.
 	create := false
 	if p.Name == "" {
-		f, loadErr := config.Load()
-		if loadErr != nil {
-			return nil, output.Wrap(output.CodeConfigError, loadErr, "loading config")
-		}
-		if len(f.Profiles) > 0 {
-			return nil, output.Errorf(output.CodeProfileNotFound, "no default profile; pass --profile or run 'oku profiles use NAME'")
+		if p.MissingDefault {
+			return nil, p.errNoProfile()
 		}
 		p.Name, create = autoProfileName, true
 	}

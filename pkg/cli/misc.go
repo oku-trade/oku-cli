@@ -107,7 +107,7 @@ func (a *App) cmdDoctor(e *env) (*result, error) {
 		add("profile", false, output.As(err).Message)
 	} else {
 		if p.Name == "" {
-			add("profile", false, fmt.Sprintf("no profile enrolled (%s, %s); run oku auth login", p.Network, p.APIURL))
+			add("profile", false, fmt.Sprintf("%s (%s, %s)", p.errNoProfile().Message, p.Network, p.APIURL))
 		} else {
 			add("profile", true, fmt.Sprintf("%s (%s, %s)", p.Name, p.Network, p.APIURL))
 		}
