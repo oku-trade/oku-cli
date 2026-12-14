@@ -344,6 +344,9 @@ func (a *App) routeInputs(e *env, kind string, prepare bool) (*resolvedWallet, *
 		if profileErr != nil {
 			return nil, nil, routeQuote{}, profileErr
 		}
+		if p.Name == "" {
+			return nil, nil, routeQuote{}, err
+		}
 		if !onchain.ValidAddress(p.Account) {
 			return nil, nil, routeQuote{}, output.Errorf(output.CodeAccountRequired, "quote profile needs an EVM account")
 		}

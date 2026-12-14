@@ -28,7 +28,7 @@ func agentWalletMetadata(e *env) (*resolvedWallet, error) {
 
 func agentWalletMetadataFor(p *resolved, accountOverride string, load func(string) (*auth.Metadata, error)) (*resolvedWallet, error) {
 	if p.Name == "" {
-		return nil, output.Errorf(output.CodeProfileNotFound, "no enrolled profile; run oku auth login")
+		return nil, p.errNoProfile()
 	}
 	if !config.ValidAddress(p.Account) || accountOverride != "" && !strings.EqualFold(accountOverride, p.Account) {
 		return nil, output.Errorf(output.CodeAccountRequired, "select the enrolled master profile; --account cannot override the signer")

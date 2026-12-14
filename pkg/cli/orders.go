@@ -81,7 +81,10 @@ func randomID() string {
 // tradeAccount returns the profile account for mutations. --account may only
 // repeat it; trading always uses the enrolled profile account.
 func (e *env) tradeAccount(p *resolved) (string, error) {
-	if p.Name == "" || p.Account == "" {
+	if p.Name == "" {
+		return "", p.errNoProfile()
+	}
+	if p.Account == "" {
 		return "", output.Errorf(output.CodeProfileNotFound, "trading requires a profile with an account")
 	}
 	if e.g.account != "" && !strings.EqualFold(e.g.account, p.Account) {
