@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -12,13 +10,11 @@ import (
 	"github.com/oku-trade/oku-cli/pkg/output"
 )
 
-const noProfileAccount = "0x1111111111111111111111111111111111111111"
-
 func saveProfiles(t *testing.T, apiURL, def string, names ...string) {
 	t.Helper()
 	f := &config.File{Version: 1, DefaultProfile: def, Profiles: map[string]*config.Profile{}}
 	for _, n := range names {
-		f.Profiles[n] = &config.Profile{Network: config.NetworkMainnet, APIURL: apiURL, Account: noProfileAccount}
+		f.Profiles[n] = &config.Profile{Network: config.NetworkMainnet, APIURL: apiURL, Account: acct}
 	}
 	if err := f.Save(); err != nil {
 		t.Fatal(err)
@@ -28,10 +24,17 @@ func saveProfiles(t *testing.T, apiURL, def string, names ...string) {
 func runJSON(t *testing.T, args ...string) output.Envelope {
 	t.Helper()
 	a, out, _ := telApp(t, nil, false)
-	a.Run(append(args, "--json"))
+	code := a.Run(append(args, "--json"))
 	var env output.Envelope
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatalf("%v: %s", err, out.String())
+	}
+	want := 0
+	if env.Error != nil {
+		want = env.Error.Code.ExitCode()
+	}
+	if code != want {
+		t.Fatalf("exit code %d, want %d: %s", code, want, out.String())
 	}
 	return env
 }
@@ -57,8 +60,7 @@ func doctorProfileCheck(t *testing.T) (ok bool, detail string) {
 }
 
 func TestDoctorProfileCheck(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(srv.Close)
+	_, srv := newFake(t)
 
 	telDirs(t)
 	if ok, d := doctorProfileCheck(t); ok || !strings.Contains(d, "oku auth login") {
@@ -84,10 +86,14 @@ func TestAgentWalletMetadataForProfileStates(t *testing.T) {
 		msg  string
 	}{
 		{"no profile", &resolved{}, "", output.CodeProfileNotFound, "oku auth login"},
-		{"no default", &resolved{ProfilesExist: true}, "", output.CodeProfileNotFound, "oku profiles use"},
-		{"account mismatch", &resolved{Name: "a", Account: noProfileAccount}, "0x2222222222222222222222222222222222222222", output.CodeAccountRequired, "--account"},
+		{"no default", &resolved{MissingDefault: true}, "", output.CodeProfileNotFound, "oku profiles use"},
+		{"account mismatch", &resolved{Name: "a", Account: acct}, "0x2222222222222222222222222222222222222222", output.CodeAccountRequired, "--account"},
 	} {
 		_, err := agentWalletMetadataFor(tc.p, tc.acct, load)
+		if err == nil {
+			t.Errorf("%s: want error", tc.name)
+			continue
+		}
 		oe := output.As(err)
 		if oe.Code != tc.code || !strings.Contains(oe.Message, tc.msg) {
 			t.Errorf("%s: %s %q", tc.name, oe.Code, oe.Message)
@@ -98,8 +104,8 @@ func TestAgentWalletMetadataForProfileStates(t *testing.T) {
 func TestNoProfileMutationAndRecipientQuote(t *testing.T) {
 	telDirs(t)
 	for _, args := range [][]string{
-		{"swap", "quote", "--recipient", noProfileAccount},
-		{"bridge", "quote", "--recipient", noProfileAccount},
+		{"swap", "quote", "--recipient", acct},
+		{"bridge", "quote", "--recipient", acct},
 	} {
 		env := runJSON(t, args...)
 		if env.Error == nil || env.Error.Code != output.CodeProfileNotFound {
@@ -108,6 +114,9 @@ func TestNoProfileMutationAndRecipientQuote(t *testing.T) {
 	}
 	e := &env{}
 	_, err := e.tradeAccount(&resolved{})
+	if err == nil {
+		t.Fatal("tradeAccount: want error")
+	}
 	if oe := output.As(err); oe.Code != output.CodeProfileNotFound || !strings.Contains(oe.Message, "oku auth login") {
 		t.Fatalf("tradeAccount: %v", oe)
 	}

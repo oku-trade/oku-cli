@@ -22,15 +22,15 @@ type resolved struct {
 	Network    string `json:"network"`
 	APIURL     string `json:"api_url"`
 	Account    string `json:"account"`
-	// ProfilesExist is set when no profile was selected (Name is empty) although
+	// MissingDefault is set when no profile was selected (Name is empty) although
 	// the config holds profiles, so no default is configured.
-	ProfilesExist bool `json:"-"`
+	MissingDefault bool `json:"-"`
 }
 
 // errNoProfile explains an empty Name: either nothing is enrolled yet, or
 // profiles exist but none is the default.
 func (r *resolved) errNoProfile() *output.Error {
-	if r.ProfilesExist {
+	if r.MissingDefault {
 		return output.Errorf(output.CodeProfileNotFound, "no default profile; pass --profile or run 'oku profiles use NAME'")
 	}
 	return output.Errorf(output.CodeProfileNotFound, "no enrolled profile; run oku auth login")
@@ -60,7 +60,7 @@ func (e *env) profile() (*resolved, error) {
 		r.Name, r.Network, r.APIURL, r.Account = name, p.Network, config.NormalizeAPIURL(p.APIURL), p.Account
 		r.PrivyAppID = p.PrivyAppID
 	}
-	r.ProfilesExist = r.Name == "" && len(f.Profiles) > 0
+	r.MissingDefault = r.Name == "" && len(f.Profiles) > 0
 	if e.g.network != "" && e.g.network != r.Network {
 		return nil, output.Errorf(output.CodeNetworkMismatch, "--network %s does not match profile network %s", e.g.network, r.Network)
 	}
