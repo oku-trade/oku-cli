@@ -104,6 +104,15 @@ func (e *env) market(p *resolved, coin string) (*api.Market, error) {
 			}
 		}
 	}
+	// The perps API answers an unknown coin with an HTTP 404 that maps to
+	// "unimplemented". If the unfiltered market list works, the endpoint
+	// exists, so that 404 means the coin is unknown on the main dex.
+	if oe := output.As(err); err != nil && oe.Code == output.CodeAuthUnavailable {
+		var all api.GetMarketsResponse
+		if e.perpsRead(p, "GetMarkets", map[string]string{}, &all) == nil {
+			err = output.Errorf(output.CodeNotFound, "market %s not found", coin)
+		}
+	}
 	if oe := output.As(err); err != nil && oe.Code != output.CodeNotFound {
 		return nil, err
 	}
