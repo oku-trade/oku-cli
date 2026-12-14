@@ -12,15 +12,14 @@ import (
 )
 
 type fundsClients struct {
-	history     accountv1connect.OrderHistoryServiceClient
-	swap        accountv2connect.SimpleSwapServiceV2Client
-	bridge      accountv2connect.BridgeServiceClient
-	onchain     accountv2connect.OnchainServiceClient
-	token       accountv2connect.TokenServiceClient
-	portfolio   accountv2connect.PortfolioServiceClient
-	lending     accountv2connect.LendingServiceClient
-	competition accountv2connect.CompetitionServiceClient
-	merkl       accountv2connect.MerklServiceClient
+	history   accountv1connect.OrderHistoryServiceClient
+	swap      accountv2connect.SimpleSwapServiceV2Client
+	bridge    accountv2connect.BridgeServiceClient
+	onchain   accountv2connect.OnchainServiceClient
+	token     accountv2connect.TokenServiceClient
+	portfolio accountv2connect.PortfolioServiceClient
+	lending   accountv2connect.LendingServiceClient
+	merkl     accountv2connect.MerklServiceClient
 }
 
 func (c *Client) History(ctx context.Context, req *accountv1.OrderHistoryRequest, resp *accountv1.OrderHistoryResponse) error {
