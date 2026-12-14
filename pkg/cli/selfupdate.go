@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -200,7 +199,7 @@ type upstreamName struct {
 }
 
 var (
-	githubUpstream = upstreamName{"GitHub", "no such public release for " + selfUpdateRepo, "; check API rate limits or set GITHUB_TOKEN"}
+	githubUpstream = upstreamName{"GitHub", "", "; check API rate limits or set GITHUB_TOKEN"}
 	npmUpstream    = upstreamName{"npm registry", "no such package", ""}
 )
 
@@ -210,7 +209,16 @@ type ghClient struct {
 	upstream    upstreamName
 }
 
+// label returns the upstream, defaulting a zero value to GitHub so error text is never blank.
+func (c *ghClient) label() upstreamName {
+	if c.upstream.name == "" {
+		return githubUpstream
+	}
+	return c.upstream
+}
+
 func (c *ghClient) get(ctx context.Context, u, accept string, limit int64) ([]byte, error) {
+	up := c.label()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -223,25 +231,28 @@ func (c *ghClient) get(ctx context.Context, u, accept string, limit int64) ([]by
 	resp, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, output.Wrap(output.CodeUpstreamTimeout, err, c.upstream.name+" request")
+			return nil, output.Wrap(output.CodeUpstreamTimeout, err, up.name+" request")
 		}
-		return nil, output.Wrap(output.CodeUpstream, err, c.upstream.name+" request")
+		return nil, output.Wrap(output.CodeUpstream, err, up.name+" request")
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, output.Errorf(output.CodeNotFound, "%s returned 404 (%s)", c.upstream.name, c.upstream.notFound)
+		if up.notFound == "" {
+			return nil, output.Errorf(output.CodeNotFound, "%s returned 404", up.name)
+		}
+		return nil, output.Errorf(output.CodeNotFound, "%s returned 404 (%s)", up.name, up.notFound)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, output.Errorf(output.CodeUpstream, "%s returned %d%s", c.upstream.name, resp.StatusCode, c.upstream.forbidden)
+		return nil, output.Errorf(output.CodeUpstream, "%s returned %d%s", up.name, resp.StatusCode, up.forbidden)
 	case resp.StatusCode != http.StatusOK:
-		return nil, output.Errorf(output.CodeUpstream, "%s returned %d", c.upstream.name, resp.StatusCode)
+		return nil, output.Errorf(output.CodeUpstream, "%s returned %d", up.name, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, output.Wrap(output.CodeUpstream, err, c.upstream.name+" download")
+		return nil, output.Wrap(output.CodeUpstream, err, up.name+" download")
 	}
 	if int64(len(body)) > limit {
-		return nil, output.Errorf(output.CodeUpstream, "%s response exceeds %d bytes", c.upstream.name, limit)
+		return nil, output.Errorf(output.CodeUpstream, "%s response exceeds %d bytes", up.name, limit)
 	}
 	return body, nil
 }
@@ -253,6 +264,9 @@ func (c *ghClient) release(ctx context.Context, tag string) (*ghRelease, error) 
 	}
 	body, err := c.get(ctx, u, "application/vnd.github+json", 4<<20)
 	if err != nil {
+		if output.As(err).Code == output.CodeNotFound {
+			return nil, output.Errorf(output.CodeNotFound, "%s returned 404 (no such public release for %s)", c.label().name, selfUpdateRepo)
+		}
 		return nil, err
 	}
 	var r ghRelease
@@ -381,7 +395,13 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 	if !ok || (want != "" && target != want) {
 		return nil, output.Errorf(output.CodeUpstream, "unexpected release tag %q", target)
 	}
-	data := map[string]any{}
+	data := map[string]any{"current": current, "path": exe}
+	if want != "" {
+		data["requested"] = want
+	}
+	if manager != "" {
+		data["managed_by"] = manager
+	}
 	if manager == "npm" && want == "" {
 		// Report what npm can deliver, not the GitHub release it may not have yet.
 		data["github_latest"] = target
@@ -392,7 +412,6 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 			// can deliver is unknown, so latest and update_available are omitted.
 			warning := "could not read the npm latest version: " + err.Error()
 			data["warning"] = warning
-			data["current"], data["path"], data["managed_by"] = current, exe, manager
 			return &result{data: data, human: func(w io.Writer) {
 				fmt.Fprintf(w, "current: %s\ngithub:  %s\nwarning: %s\n", current, target, warning)
 			}}, nil
@@ -401,13 +420,7 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 		tgtSV, _ = parseSemver(target)
 	}
 	available := !curOK || curSV.cmp(tgtSV) < 0
-	maps.Copy(data, map[string]any{"current": current, "latest": target, "update_available": available, "path": exe})
-	if want != "" {
-		data["requested"] = want
-	}
-	if manager != "" {
-		data["managed_by"] = manager
-	}
+	data["latest"], data["update_available"] = target, available
 	if check {
 		return &result{data: data, human: func(w io.Writer) {
 			fmt.Fprintf(w, "current: %s\nlatest:  %s\n", current, target)
