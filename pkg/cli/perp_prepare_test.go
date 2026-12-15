@@ -156,3 +156,39 @@ func TestAdvancedOrderInputParity(t *testing.T) {
 		t.Fatal(r.stdout)
 	}
 }
+
+func TestPerpPrepareTriggerLimitPriceValidation(t *testing.T) {
+	h := newHarness(t)
+	if r := h.run("profiles", "add", "main", "--account", acct, "--api-url", h.srv.URL); r.code != 0 {
+		t.Fatal(r.stdout)
+	}
+	cases := []struct {
+		name  string
+		flags []string
+	}{
+		{"stop_limit bad price precision", []string{"--type", "stop_limit", "--trigger-price", "49000", "--price", "48900.123456"}},
+		{"stop_limit missing price", []string{"--type", "stop_limit", "--trigger-price", "49000"}},
+		{"take_limit bad price precision", []string{"--type", "take_limit", "--trigger-price", "51000", "--price", "51100.123456"}},
+		{"take_limit missing price", []string{"--type", "take_limit", "--trigger-price", "51000"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"orders", "prepare", "--market", "BTC", "--side", "sell", "--size", "0.01", "--json"}, tc.flags...)
+			r := h.run(args...)
+			if r.code == 0 {
+				t.Fatalf("expected error, got success: %s", r.stdout)
+			}
+			if got := r.errCode(); got != "INVALID_DECIMAL" {
+				t.Fatalf("errCode = %q, want INVALID_DECIMAL (%s)", got, r.stdout)
+			}
+			errObj, _ := r.env["error"].(map[string]any)
+			msg, _ := errObj["message"].(string)
+			if !strings.Contains(msg, "--price") {
+				t.Fatalf("error message %q does not mention --price", msg)
+			}
+			if strings.Contains(msg, "order parameters:") {
+				t.Fatalf("unexpected generic order parameters error: %q", msg)
+			}
+		})
+	}
+}

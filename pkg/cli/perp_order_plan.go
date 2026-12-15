@@ -51,7 +51,6 @@ func (e *env) prepareOrderPlan(in *trading.Intent, m *api.Market, buy bool) erro
 	}
 	plan := trading.OrderPlan{Grouping: "na", SlippageBps: slip, ClosePosition: closePosition, SizeDecimals: m.SzDecimals}
 	order := trading.ApprovedOrder{AssetID: m.AssetID, IsBuy: buy, Size: in.Size, ReduceOnly: in.ReduceOnly}
-	var err error
 	switch {
 	case triggerKind:
 		trigger, err := perpDecimal(e, "trigger-price", m, false, true)
@@ -71,8 +70,14 @@ func (e *env) prepareOrderPlan(in *trading.Intent, m *api.Market, buy bool) erro
 				return output.Errorf(output.CodeInvalidArgument, "--price is not allowed for a market-style trigger")
 			}
 			order.Price, err = trading.AggressivePrice(trigger, m.SzDecimals, buy, slip)
+			if err != nil {
+				return output.Wrap(output.CodeInvalidArgument, err, "trigger bound")
+			}
 		} else {
 			order.Price, err = perpDecimal(e, "price", m, false, true)
+			if err != nil {
+				return err
+			}
 		}
 		if closePosition {
 			plan.Grouping = "positionTpsl"
@@ -80,9 +85,14 @@ func (e *env) prepareOrderPlan(in *trading.Intent, m *api.Market, buy bool) erro
 			order.ReduceOnly = true
 		}
 	case typ == "limit":
+		var err error
 		order.Price, err = perpDecimal(e, "price", m, false, true)
-		if err == nil {
-			order.Execution, err = trading.NewLimitExecution(strings.ToUpper(str(e, "tif")))
+		if err != nil {
+			return err
+		}
+		order.Execution, err = trading.NewLimitExecution(strings.ToUpper(str(e, "tif")))
+		if err != nil {
+			return output.Wrap(output.CodeInvalidArgument, err, "--tif")
 		}
 	case typ == "market":
 		if str(e, "price") != "" || e.cmd.IsSet("tif") {
@@ -108,9 +118,9 @@ func (e *env) prepareOrderPlan(in *trading.Intent, m *api.Market, buy bool) erro
 		}
 		order.Price = in.WorstPx
 		order.Execution, err = trading.NewLimitExecution("IOC")
-	}
-	if err != nil {
-		return err
+		if err != nil {
+			return output.Wrap(output.CodeInvalidArgument, err, "market execution")
+		}
 	}
 	in.Price = order.Price
 	plan.Orders = append(plan.Orders, order)

@@ -76,7 +76,7 @@ var (
 		"version": true, "doctor": true, "auth status": true, "profiles list": true,
 		"markets list": true, "markets quote": true, "markets funding": true,
 		"account summary": true, "positions list": true, "orders list": true,
-		"orders status": true, "fills list": true,
+		"orders status": true, "orders intents": true, "fills list": true,
 		// Agent wallet funds: balances, quotes and status are reads; prepare
 		// only writes a local journal intent and returns a digest for review.
 		"wallet address": true, "wallet balances": true, "wallet fund": true, "deposit address": true,
@@ -89,21 +89,26 @@ var (
 		"earn vaults": true, "earn positions": true, "earn prepare": true, "earn status": true,
 		"borrow markets": true, "borrow positions": true, "borrow prepare": true, "borrow status": true,
 		"loop open": true, "loop adjust": true, "loop unwind": true, "loop status": true,
+		// Uniswap LP reads and prepares: prepare only journals a verified intent.
+		"lp pool": true, "lp position": true, "lp list": true, "lp status": true,
+		"lp open prepare": true, "lp increase prepare": true, "lp decrease prepare": true, "lp collect prepare": true, "lp close prepare": true,
 	}
 	// docs are served as resources; tool exposure of docs commands is
 	// intentionally omitted.
 	mutationTools = map[string]bool{
-		"orders prepare": true, "positions leverage": true, "positions margin": true,
+		"orders prepare": true, "orders modify": true, "orders cancel-twap": true, "positions leverage": true, "positions margin": true,
 		"orders submit": true, "orders cancel": true, "orders reconcile": true, "orders abandon": true,
 		// Onchain agent-wallet mutations: these sign and broadcast with Privy.
-		"swap submit": true, "swap reconcile": true, "swap cancel": true,
-		"bridge submit": true, "bridge reconcile": true, "bridge claim": true, "bridge cancel": true,
+		"swap submit": true, "swap reconcile": true,
+		"bridge submit": true, "bridge reconcile": true, "bridge claim": true,
 		"send submit": true, "send reconcile": true,
 		"deposit submit": true,
 		// Client-side swap exits: watch sells through swap prepare and submit.
 		"swap orders create": true, "swap orders cancel": true, "swap orders watch": true,
 		// Lending: these sign and broadcast with Privy.
 		"earn submit": true, "earn reconcile": true, "borrow submit": true, "borrow reconcile": true, "loop submit": true, "loop reconcile": true,
+		// Uniswap LP: these sign and broadcast with Privy.
+		"lp submit": true, "lp reconcile": true,
 	}
 	// positional names commands take as arguments instead of options.
 	positional = map[string][]Option{

@@ -80,6 +80,12 @@ func TestBridgeSubmitBatchesApprovalAndDeposit(t *testing.T) {
 		case "eth_estimateGas":
 			fmt.Fprint(w, `{"result":"0x5208"}`)
 		case "eth_call":
+			callObj, _ := req.Params[0].(map[string]any)
+			callData, _ := callObj["data"].(string)
+			if strings.HasPrefix(callData, "0xdd62ed3e") {
+				fmt.Fprint(w, `{"result":"0x0"}`)
+				return
+			}
 			fmt.Fprint(w, `{"result":"0xffffffffffffffff"}`)
 		case "eth_blockNumber":
 			if sent() {

@@ -54,38 +54,185 @@ func selfUpdateFlags() []urfave.Flag {
 	}
 }
 
-type semver [3]int
+type semver struct {
+	core [3]int
+	pre  []string
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isSemverIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func parseSemverIdents(s string) ([]string, bool) {
+	if s == "" {
+		return nil, false
+	}
+	parts := strings.Split(s, ".")
+	for _, p := range parts {
+		if !isSemverIdent(p) {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+func isLowerHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// isDevBuildVersion reports whether v looks like a local development build
+// stamped by `git describe --tags --always --dirty` (or the "dev" fallback)
+// rather than a published release or prerelease tag.
+func isDevBuildVersion(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "dev" {
+		return true
+	}
+	v, _, _ = strings.Cut(v, "+")
+	if strings.HasSuffix(v, "-dirty") {
+		return true
+	}
+	lastDash := strings.LastIndexByte(v, '-')
+	if lastDash <= 0 {
+		return false
+	}
+	commitPart := v[lastDash+1:]
+	if len(commitPart) < 5 || commitPart[0] != 'g' || !isLowerHex(commitPart[1:]) {
+		return false
+	}
+	rest := v[:lastDash]
+	prevDash := strings.LastIndexByte(rest, '-')
+	if prevDash <= 0 {
+		return false
+	}
+	return isDigits(rest[prevDash+1:])
+}
 
 func parseSemver(v string) (semver, bool) {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		v = v[:i]
+	if corePre, build, hasBuild := strings.Cut(v, "+"); hasBuild {
+		if _, ok := parseSemverIdents(build); !ok {
+			return semver{}, false
+		}
+		v = corePre
 	}
-	parts := strings.Split(v, ".")
+	coreStr, preStr, hasPre := strings.Cut(v, "-")
+	parts := strings.Split(coreStr, ".")
 	if len(parts) != 3 {
 		return semver{}, false
 	}
 	var s semver
 	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 || p == "" {
+		if !isDigits(p) || (len(p) > 1 && p[0] == '0') {
 			return semver{}, false
 		}
-		s[i] = n
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return semver{}, false
+		}
+		s.core[i] = n
+	}
+	if hasPre {
+		pre, ok := parseSemverIdents(preStr)
+		if !ok {
+			return semver{}, false
+		}
+		for _, p := range pre {
+			if isDigits(p) && len(p) > 1 && p[0] == '0' {
+				return semver{}, false
+			}
+		}
+		s.pre = pre
 	}
 	return s, true
 }
 
+func cmpDigits(a, b string) int {
+	a = strings.TrimLeft(a, "0")
+	b = strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		if len(a) < len(b) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
 func (s semver) cmp(o semver) int {
-	for i := range s {
-		if s[i] != o[i] {
-			if s[i] < o[i] {
+	for i := range s.core {
+		if s.core[i] != o.core[i] {
+			if s.core[i] < o.core[i] {
 				return -1
 			}
 			return 1
 		}
 	}
-	return 0
+	switch {
+	case len(s.pre) == 0 && len(o.pre) == 0:
+		return 0
+	case len(s.pre) == 0:
+		return 1
+	case len(o.pre) == 0:
+		return -1
+	}
+	for i := 0; i < len(s.pre) && i < len(o.pre); i++ {
+		a, b := s.pre[i], o.pre[i]
+		if a == b {
+			continue
+		}
+		aNum, bNum := isDigits(a), isDigits(b)
+		switch {
+		case aNum && bNum:
+			if c := cmpDigits(a, b); c != 0 {
+				return c
+			}
+		case aNum:
+			return -1
+		case bNum:
+			return 1
+		default:
+			return strings.Compare(a, b)
+		}
+	}
+	switch {
+	case len(s.pre) < len(o.pre):
+		return -1
+	case len(s.pre) > len(o.pre):
+		return 1
+	default:
+		return 0
+	}
 }
 
 // managedBy reports which package manager owns exe, if any.
@@ -354,6 +501,7 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 
 	current := a.Version
 	curSV, curOK := parseSemver(current)
+	devBuild := !curOK || isDevBuildVersion(current)
 	check := e.cmd.Bool("check")
 	force := e.cmd.Bool("force")
 	want := strings.TrimSpace(e.cmd.String("version"))
@@ -375,7 +523,7 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 		if manager != "" {
 			return nil, output.Errorf(output.CodeConflict, "%s is managed by %s; not replacing it", exe, manager).WithDetail("hint", hint).WithDetail("managed_by", manager)
 		}
-		if !curOK {
+		if devBuild {
 			return nil, output.Errorf(output.CodeConflict, "this is a development build (version %q); not replacing it", current).
 				WithDetail("hint", "update the checkout instead: git pull && make install")
 		}
@@ -419,7 +567,7 @@ func (a *App) cmdSelfUpdate(e *env) (*result, error) {
 		target = npmTag
 		tgtSV, _ = parseSemver(target)
 	}
-	available := !curOK || curSV.cmp(tgtSV) < 0
+	available := devBuild || curSV.cmp(tgtSV) < 0
 	data["latest"], data["update_available"] = target, available
 	if check {
 		return &result{data: data, human: func(w io.Writer) {

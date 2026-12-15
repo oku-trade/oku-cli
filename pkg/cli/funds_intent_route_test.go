@@ -14,7 +14,7 @@ func TestSwapIntentRouteFlags(t *testing.T) {
 	output := "0x2222222222222222222222222222222222222222"
 	typed := map[string]any{"types": map[string]any{"Order": []any{map[string]any{"name": "sellToken", "type": "address"}}}, "domain": map[string]any{"name": "CoW"}, "message": map[string]any{"sellToken": input}, "primaryType": "Order"}
 	quote := func(route string, intent bool) map[string]any {
-		q := map[string]any{"intentBased": intent, "chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "90", "outAmountRaw": "100", "netUsdValue": "25", "priceImpact": 0, "inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output}}
+		q := map[string]any{"intentBased": intent, "chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "99", "outAmountRaw": "100", "netUsdValue": "25", "priceImpact": 0, "inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output}}
 		if intent {
 			q["signingRequest"] = map[string]any{"typedData": []any{map[string]any{"payload": typed}}}
 		} else {

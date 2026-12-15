@@ -21,6 +21,10 @@ const routerABI = `[{"type":"function","name":"fillQuoteEthToToken","inputs":[{"
 // okuRouter is the canonical OkuRouter address used on most chains.
 const okuRouter = "0xb1f3a7B816B0681188F54dFa400991B93ADf00ed"
 
+// routerFeeScale is 100% in OkuRouter's 1e18 fixed-point scale for
+// fillQuoteTokenToEth's feePercentageBasisPoints parameter.
+const routerFeeScale = 1_000_000_000_000_000_000
+
 // routerFor returns the chain's OkuRouter from the shared gfx-labs
 // chain-config networks package (the backend's source of truth), or "" when
 // the chain is unknown, deprecated, non-EVM or has no router. A router
@@ -62,6 +66,9 @@ func verifyExecution(in journal.OnchainIntent, quoteMin string, info *v2.Executi
 	router := routerFor(in.ChainID)
 	if in.Kind != "swap" || router == "" || !config.ValidChainID(in.ChainID) || in.OutChain != in.ChainID || !safeInfo(info) || !onchain.ValidAddress(in.Recipient) || !strings.EqualFold(in.Target, router) || !strings.EqualFold(info.Trade.To, router) || info.Trade.ChainId != int64(in.ChainID) {
 		return fail("router, chain or route differs")
+	}
+	if isHyperliquidBridge2(in.Recipient) {
+		return fail("recipient is a Hyperliquid deposit contract")
 	}
 	min, e := positiveRaw(in.MinOut)
 	if e != nil {
@@ -108,15 +115,24 @@ func verifyExecution(in journal.OnchainIntent, quoteMin string, info *v2.Executi
 		if !nativeIn || nativeOut || !match(addr(args[0]), in.OutToken) {
 			return fail("ETH input or output differs")
 		}
+		if fee := num(args[3]); fee == nil || fee.Sign() < 0 || fee.Cmp(amount) >= 0 {
+			return fail("fee out of range")
+		}
 		recipient = addr(args[4])
 	case "fillQuoteTokenToToken":
 		if nativeIn || nativeOut || !match(addr(args[0]), in.Token) || !match(addr(args[1]), in.OutToken) || num(args[5]) == nil || num(args[5]).Cmp(amount) != 0 {
 			return fail("tokens or sell amount differ")
 		}
+		if fee := num(args[6]); fee == nil || fee.Sign() < 0 || fee.Cmp(amount) >= 0 {
+			return fail("fee out of range")
+		}
 		recipient = addr(args[7])
 	case "fillQuoteTokenToEth":
 		if nativeIn || !nativeOut || !match(addr(args[0]), in.Token) || num(args[4]) == nil || num(args[4]).Cmp(amount) != 0 {
 			return fail("token or sell amount differs")
+		}
+		if fee := num(args[5]); fee == nil || fee.Sign() < 0 || fee.Cmp(big.NewInt(routerFeeScale)) >= 0 {
+			return fail("fee out of range")
 		}
 		recipient = addr(args[6])
 	default:
@@ -141,21 +157,26 @@ func verifyExecution(in journal.OnchainIntent, quoteMin string, info *v2.Executi
 			return fail("ETH must not have approval")
 		}
 	} else {
-		if !match(in.Spender, router) || len(approvals) > 1 {
+		if !match(in.Spender, router) || len(approvals) > 2 {
 			return fail("approval spender differs")
 		}
-		if len(approvals) == 1 {
-			ap := approvals[0]
+		for i, ap := range approvals {
 			if ap == nil || !match(ap.To, in.Token) || ap.FunctionName != "approve" || ap.Values == nil {
 				return fail("invalid approval")
 			}
 			values := ap.Values.AsMap()
 			spender, _ := values["spender"].(string)
-			if !match(spender, router) || fmt.Sprint(values["amount"]) != in.Amount {
+			wantAmount := amount
+			wantText := in.Amount
+			if len(approvals) == 2 && i == 0 {
+				wantAmount = big.NewInt(0)
+				wantText = "0"
+			}
+			if !match(spender, router) || fmt.Sprint(values["amount"]) != wantText {
 				return fail("approval amount or spender differs")
 			}
-			approvalData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(router[2:]) + fmt.Sprintf("%064x", amount)
-			templates = append(templates, journal.OnchainTemplate{ChainID: in.ChainID, To: in.Token, Value: "0x0", Data: approvalData, Token: in.Token, Amount: onchain.Hex(amount)})
+			approvalData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(router[2:]) + fmt.Sprintf("%064x", wantAmount)
+			templates = append(templates, journal.OnchainTemplate{ChainID: in.ChainID, To: in.Token, Value: "0x0", Data: approvalData, Token: in.Token, Amount: onchain.Hex(wantAmount)})
 		}
 	}
 	trade := journal.OnchainTemplate{ChainID: in.ChainID, To: router, Data: info.Trade.Data, Value: onchain.Hex(value)}

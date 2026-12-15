@@ -19,7 +19,7 @@ func TestSwapRejectReasons(t *testing.T) {
 		"amount_mismatch: got 5 want 1000000": {Fetched: true, Quote: &v2.SimpleSwapQuote{ChainId: 42161, IsExactIn: true, IntentBased: true, InAmountRaw: "5"}},
 	}
 	for want, entry := range cases {
-		got := swapRejectReason(entry, q, want == "intent_excluded")
+		got := swapRejectReason(entry, q, want == "intent_excluded", 5000)
 		if !strings.HasPrefix(got, want) {
 			t.Errorf("want %q, got %q", want, got)
 		}

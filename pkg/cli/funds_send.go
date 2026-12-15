@@ -22,8 +22,12 @@ import (
 const arbitrumUSDC = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
 const hyperliquidBridge2 = "0x2Df1c51E09aECF9cacB7bc98cB1742757f163dF7"
 
+func isHyperliquidBridge2(recipient string) bool {
+	return strings.EqualFold(recipient, hyperliquidBridge2)
+}
+
 func forbiddenSendRecipient(recipient, agent string) bool {
-	return strings.EqualFold(recipient, hyperliquidBridge2) || strings.EqualFold(recipient, agent)
+	return isHyperliquidBridge2(recipient) || strings.EqualFold(recipient, agent)
 }
 
 const depositNext = "After this transfer confirms, the master must deposit to Hyperliquid from its own wallet at https://oku.trade/perps. For HyperUnit use 'oku deposit address'. Never send agent USDC to the Hyperliquid bridge."

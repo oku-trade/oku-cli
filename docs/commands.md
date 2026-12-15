@@ -193,7 +193,7 @@ Prepare a backend-built transaction bridge
 | `--from` | input token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
-| `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--gas-reserve` | override estimated native gas reserve in native units for max/all | `` |
 | `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
@@ -216,7 +216,7 @@ Quote EVM-to-EVM bridge routes
 | `--from` | input token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
-| `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--gas-reserve` | override estimated native gas reserve in native units for max/all | `` |
 | `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
@@ -1188,7 +1188,7 @@ Prepare an agent EVM swap
 | `--from` | input token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
-| `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--gas-reserve` | override estimated native gas reserve in native units for max/all | `` |
 | `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |
@@ -1210,7 +1210,7 @@ Quote exact-in EVM swap routes
 | `--from` | input token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--to` | output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address) | `` |
 | `--amount` | exact input decimal amount or max/all (full onchain balance) | `` |
-| `--gas-reserve` | native gas reserve in native units for max/all (default 0.001, Ethereum 0.01) | `` |
+| `--gas-reserve` | override estimated native gas reserve in native units for max/all | `` |
 | `--keep` | native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve) | `` |
 | `--slippage-bps` | maximum slippage in basis points, 0-300 | `50` |
 | `--recipient` | EVM recipient (default: agent wallet) | `` |

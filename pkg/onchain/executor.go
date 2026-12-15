@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -78,8 +79,12 @@ func BatchAllowed(ctx context.Context, rpc codeReader, chain uint64, agent strin
 }
 
 // dependentStepGas reserves gas for a step that cannot be simulated until the
-// preceding step is mined.
-const dependentStepGas = 3_000_000
+// preceding step is mined. dependentApprovalGas is the tighter fallback for an
+// ERC-20 approve step (e.g., USDT approve(amount) after approve(0)).
+const (
+	dependentStepGas     = 3_000_000
+	dependentApprovalGas = 100_000
+)
 
 // confirmationDepth is the default number of blocks a receipt must be buried
 // under. Chains with historically deeper reorgs wait longer.
@@ -125,19 +130,23 @@ func ReceiptWait(chain uint64, getenv func(string) string) time.Duration {
 // ErrNoRPC reports a chain with no configured endpoint.
 var ErrNoRPC = errors.New("no RPC endpoint for chain")
 
-func ValidAddress(a string) bool {
-	if len(a) != 42 || !strings.HasPrefix(a, "0x") {
-		return false
-	}
-	_, ok := new(big.Int).SetString(a[2:], 16)
-	return ok
+func ValidAddress(a string) bool { return config.ValidAddress(a) }
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
+
 func Quantity(s string) (*big.Int, error) {
 	if !strings.HasPrefix(s, "0x") || len(s) < 3 {
 		return nil, errors.New("invalid hex quantity")
 	}
+	for i := 2; i < len(s); i++ {
+		if !isHexDigit(s[i]) {
+			return nil, errors.New("invalid hex quantity")
+		}
+	}
 	v, ok := new(big.Int).SetString(s[2:], 16)
-	if !ok || v.Sign() < 0 {
+	if !ok {
 		return nil, errors.New("invalid hex quantity")
 	}
 	return v, nil
@@ -228,19 +237,26 @@ func (x Executor) ExecuteSequential(ctx context.Context, in journal.OnchainInten
 	if start < 0 || start >= len(in.Templates) {
 		return ErrUnknown
 	}
+	skipCoveredApproval := true
 	if len(in.Templates) > 1 {
-		if len(in.Templates) != 2 {
+		if len(in.Templates) != 2 && len(in.Templates) != 3 {
 			if start > 0 {
 				return ErrUnknown
 			}
-			return x.preflight(in, "sending", errors.New("sequential route requires exactly one approval and one trade"))
+			return x.preflight(in, "sending", errors.New("sequential route requires one approval (or zero-reset plus approval) and one trade"))
 		}
-		approval, trade := in.Templates[0], in.Templates[1]
+		hasReset := len(in.Templates) == 3
+		approvalIdx, tradeIdx := 0, 1
+		if hasReset {
+			approvalIdx, tradeIdx = 1, 2
+			skipCoveredApproval = false
+		}
+		approval, trade := in.Templates[approvalIdx], in.Templates[tradeIdx]
 		if trade.Token == "" && len(approval.Data) == 138 && strings.HasPrefix(strings.ToLower(approval.Data), "0x095ea7b3") {
 			trade.Token = approval.To
 			trade.Spender = "0x" + approval.Data[34:74]
 			trade.Amount = Hex(new(big.Int).SetBytes(mustDecodeHex(approval.Data[74:])))
-			in.Templates[1] = trade
+			in.Templates[tradeIdx] = trade
 		}
 		amount, amountErr := Quantity(trade.Amount)
 		if in.Kind == "bridge" && amountErr == nil {
@@ -252,14 +268,27 @@ func (x Executor) ExecuteSequential(ctx context.Context, in journal.OnchainInten
 				return x.preflight(in, "sending", errors.New("bridge approval differs from exact source amount"))
 			}
 		}
-		if amountErr != nil || amount.BitLen() > 256 || !strings.EqualFold(approval.To, trade.Token) || !ValidAddress(trade.Spender) || !strings.EqualFold(approval.Data, "0x095ea7b3"+strings.Repeat("0", 24)+trade.Spender[2:]+fmt.Sprintf("%064x", amount)) {
+		if amountErr != nil || amount.BitLen() > 256 || !ValidAddress(trade.Token) || !strings.EqualFold(approval.To, trade.Token) || !ValidAddress(trade.Spender) || !strings.EqualFold(approval.Data, approveData(trade.Spender, amount)) {
 			if start > 0 {
 				return ErrUnknown
 			}
 			return x.preflight(in, "sending", errors.New("sequential approval must match exact trade amount and spender"))
 		}
+		if hasReset {
+			reset := in.Templates[0]
+			if !strings.EqualFold(reset.To, trade.Token) || !strings.EqualFold(reset.Data, approveData(trade.Spender, big.NewInt(0))) {
+				if start > 0 {
+					return ErrUnknown
+				}
+				return x.preflight(in, "sending", errors.New("sequential reset approval must zero the exact trade token and spender"))
+			}
+		}
 	}
-	return x.executeFrom(ctx, in, start, true, true)
+	return x.executeFrom(ctx, in, start, true, skipCoveredApproval)
+}
+
+func approveData(spender string, amount *big.Int) string {
+	return "0x095ea7b3" + strings.Repeat("0", 24) + spender[2:] + fmt.Sprintf("%064x", amount)
 }
 
 // ExecuteSteps runs every template in order from start, one transaction per
@@ -285,20 +314,20 @@ func (x Executor) executeFrom(ctx context.Context, in journal.OnchainIntent, sta
 		native, err := x.RPC.Balance(ctx, in.ChainID, in.Sender)
 		if err != nil {
 			if sequential && start > 0 {
-				return fmt.Errorf("%w: trade not sent: %v", ErrNotBroadcast, err)
+				return fmt.Errorf("%w: next step not sent: %v", ErrNotBroadcast, err)
 			}
 			return x.preflight(in, "sending", err)
 		}
 		reserve, err := estimator.Estimate(ctx, in.ChainID, in.Sender, in.Templates[start:])
 		if err != nil {
 			if sequential && start > 0 {
-				return fmt.Errorf("%w: trade not sent: %v", ErrNotBroadcast, err)
+				return fmt.Errorf("%w: next step not sent: %v", ErrNotBroadcast, err)
 			}
 			return x.preflight(in, "sending", err)
 		}
 		if native.Cmp(reserve) < 0 {
 			if sequential && start > 0 {
-				return fmt.Errorf("%w: trade not sent: %v", ErrNotBroadcast, ErrGas)
+				return fmt.Errorf("%w: next step not sent: %v", ErrNotBroadcast, ErrGas)
 			}
 			return x.preflight(in, "sending", ErrGas)
 		}
@@ -328,14 +357,14 @@ func (x Executor) executeFrom(ctx context.Context, in journal.OnchainIntent, sta
 		}
 		if err := x.checkStep(ctx, in, t, in.Templates[i:]); err != nil {
 			if sequential && i > 0 {
-				return fmt.Errorf("%w: trade not sent; confirmed approval remains resumable: %v", ErrNotBroadcast, err)
+				return fmt.Errorf("%w: next step not sent; confirmed step remains resumable: %v", ErrNotBroadcast, err)
 			}
 			return x.preflight(in, "sending", err)
 		}
 		tx := privy.Transaction{To: t.To, Data: t.Data, Value: t.Value, ChainID: t.ChainID}
 		if legacy, err := x.legacyGasPrice(ctx, t.ChainID); err != nil {
 			if sequential && i > 0 {
-				return fmt.Errorf("%w: trade not sent; confirmed approval remains resumable: %v", ErrNotBroadcast, err)
+				return fmt.Errorf("%w: next step not sent; confirmed step remains resumable: %v", ErrNotBroadcast, err)
 			}
 			return x.preflight(in, "sending", err)
 		} else {
@@ -896,6 +925,84 @@ type HTTPRPC struct {
 	Resolver *RPCResolver
 }
 
+type redactedError struct {
+	msg string
+	err error
+	ue  *url.Error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+func (e *redactedError) As(target any) bool {
+	if e.ue != nil {
+		if dst, ok := target.(**url.Error); ok {
+			*dst = e.ue
+			return true
+		}
+	}
+	return false
+}
+
+// redactRPCError strips secrets (path, query, userinfo) from RPC URLs embedded
+// in transport or parse errors while preserving errors.Is / errors.As chains.
+func redactRPCError(err error, rawURL string) error {
+	if err == nil {
+		return nil
+	}
+	if ue, ok := err.(*url.Error); ok {
+		cp := *ue
+		cp.URL = config.RedactRPCURL(ue.URL)
+		cp.Err = redactRPCError(ue.Err, rawURL)
+		return &cp
+	}
+	msg := err.Error()
+	redacted := msg
+	replace := func(needle string) {
+		if needle == "" {
+			return
+		}
+		repl := config.RedactRPCURL(needle)
+		if repl != needle {
+			redacted = strings.ReplaceAll(redacted, needle, repl)
+		}
+	}
+	var redactedUE *url.Error
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.URL != "" {
+		repl := config.RedactRPCURL(ue.URL)
+		if repl != ue.URL {
+			cp := *ue
+			cp.URL = repl
+			cp.Err = redactRPCError(ue.Err, rawURL)
+			redactedUE = &cp
+			redacted = strings.ReplaceAll(redacted, ue.Op+" "+strconv.Quote(ue.URL), ue.Op+" "+strconv.Quote(repl))
+			if strings.Contains(ue.URL, "://") {
+				redacted = strings.ReplaceAll(redacted, ue.URL, repl)
+			}
+		}
+	}
+	if strings.Contains(rawURL, "://") {
+		replace(rawURL)
+		if u, parseErr := url.Parse(rawURL); parseErr == nil {
+			replace(u.String())
+			replace(u.Redacted())
+			if uri := u.RequestURI(); uri != "" && uri != "/" {
+				redacted = strings.ReplaceAll(redacted, uri, "/<redacted>")
+			}
+			if p := u.EscapedPath(); p != "" && p != "/" {
+				redacted = strings.ReplaceAll(redacted, p, "/<redacted>")
+			}
+			if u.Path != "" && u.Path != "/" {
+				redacted = strings.ReplaceAll(redacted, u.Path, "/<redacted>")
+			}
+		}
+	}
+	if redacted == msg && redactedUE == nil {
+		return err
+	}
+	return &redactedError{msg: redacted, err: err, ue: redactedUE}
+}
+
 func (r HTTPRPC) call(ctx context.Context, chain uint64, method string, params any, out any) error {
 	if method != "eth_chainId" {
 		var actual string
@@ -914,14 +1021,14 @@ func (r HTTPRPC) call(ctx context.Context, chain uint64, method string, params a
 	if resolver == nil {
 		resolver = NewRPCResolver(r.Getenv, nil)
 	}
-	url, err := resolver.URL(chain)
+	rawURL, err := resolver.URL(chain)
 	if err != nil {
 		return err
 	}
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", rawURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return redactRPCError(err, rawURL)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := r.Client
@@ -930,7 +1037,7 @@ func (r HTTPRPC) call(ctx context.Context, chain uint64, method string, params a
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return redactRPCError(err, rawURL)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -943,10 +1050,10 @@ func (r HTTPRPC) call(ctx context.Context, chain uint64, method string, params a
 		} `json:"error"`
 	}
 	if err = json.NewDecoder(resp.Body).Decode(&wire); err != nil {
-		return err
+		return redactRPCError(err, rawURL)
 	}
 	if wire.Error != nil {
-		return errors.New(wire.Error.Message)
+		return redactRPCError(errors.New(wire.Error.Message), rawURL)
 	}
 	if len(wire.Result) == 0 {
 		return errors.New("RPC result missing")
@@ -1006,10 +1113,15 @@ func (r HTTPRPC) Estimate(ctx context.Context, c uint64, from string, templates 
 			if i == 0 {
 				return nil, e
 			}
-			// Later steps depend on earlier ones (a swap needs its approval mined),
-			// so they cannot be simulated yet. Reserve a conservative limit; each
-			// step is estimated for real immediately before its own broadcast.
-			gas = big.NewInt(dependentStepGas)
+			// Later steps depend on earlier ones (a swap needs its approval mined,
+			// and a USDT approve(amount) needs approve(0) mined first), so they
+			// cannot be simulated yet. Reserve a conservative limit; each step is
+			// estimated for real immediately before its own broadcast.
+			if len(t.Data) == 138 && strings.HasPrefix(strings.ToLower(t.Data), "0x095ea7b3") {
+				gas = big.NewInt(dependentApprovalGas)
+			} else {
+				gas = big.NewInt(dependentStepGas)
+			}
 		}
 		gas.Mul(gas, big.NewInt(130))
 		gas.Add(gas, big.NewInt(99))

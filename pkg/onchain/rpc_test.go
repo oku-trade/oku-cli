@@ -3,9 +3,12 @@ package onchain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -139,3 +142,125 @@ func TestReceiptWaitCoversConfirmationDepth(t *testing.T) {
 		t.Fatal("a confirmation override must lengthen the wait")
 	}
 }
+
+func TestHTTPRPCRedactsURLSecretsInErrors(t *testing.T) {
+	secrets := []string{"rpcuser", "rpcpass", "secret-path-key", "secret-query-key"}
+	assertRedacted := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		msg := err.Error()
+		for _, secret := range secrets {
+			if strings.Contains(msg, secret) {
+				t.Fatalf("error leaked secret %q: %s", secret, msg)
+			}
+		}
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			for _, secret := range secrets {
+				if strings.Contains(ue.URL, secret) {
+					t.Fatalf("url.Error.URL leaked secret %q: %s", secret, ue.URL)
+				}
+			}
+		}
+	}
+
+	t.Run("dial failure", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		rawURL := "http://rpcuser:rpcpass@" + addr + "/v2/secret-path-key?api_key=secret-query-key"
+		rpc := HTTPRPC{Getenv: func(string) string { return rawURL }}
+		_, err = rpc.Balance(context.Background(), 42161, agent)
+		assertRedacted(t, err)
+		if !strings.Contains(err.Error(), "http://"+addr+"/<redacted>") {
+			t.Fatalf("expected redacted host in error, got: %v", err)
+		}
+	})
+
+	t.Run("malformed URL", func(t *testing.T) {
+		rawURL := "https://rpcuser:rpcpass@rpc.example.com/v2/secret-path-key\x7f?api_key=secret-query-key"
+		rpc := HTTPRPC{Getenv: func(string) string { return rawURL }}
+		_, err := rpc.Balance(context.Background(), 42161, agent)
+		assertRedacted(t, err)
+	})
+
+	t.Run("canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		rawURL := "https://rpcuser:rpcpass@rpc.example.com/v2/secret-path-key?api_key=secret-query-key"
+		rpc := HTTPRPC{Getenv: func(string) string { return rawURL }}
+		_, err := rpc.Balance(ctx, 42161, agent)
+		assertRedacted(t, err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got: %v", err)
+		}
+	})
+
+	t.Run("wire error full URL and bare URI echo", func(t *testing.T) {
+		var wireMsg string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Method string `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Method == "eth_chainId" {
+				fmt.Fprint(w, `{"result":"0xa4b1"}`)
+				return
+			}
+			fmt.Fprintf(w, `{"error":{"message":%q}}`, wireMsg)
+		}))
+		defer server.Close()
+
+		host := strings.TrimPrefix(server.URL, "http://")
+		rawURL := "http://rpcuser:rpcpass@" + host + "/v2/secret-path-key?api_key=secret-query-key"
+		rpc := HTTPRPC{Client: server.Client(), Getenv: func(string) string { return rawURL }}
+
+		for name, msg := range map[string]string{
+			"full URL":        "forbidden for " + rawURL,
+			"bare path+query": "POST /v2/secret-path-key?api_key=secret-query-key: unauthorized",
+			"bare path":       "POST /v2/secret-path-key: unauthorized",
+		} {
+			t.Run(name, func(t *testing.T) {
+				wireMsg = msg
+				_, err := rpc.Balance(context.Background(), 42161, agent)
+				assertRedacted(t, err)
+				if !strings.Contains(err.Error(), "/<redacted>") {
+					t.Fatalf("expected redacted marker in error, got: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("wrapped url.Error hides raw URL via errors.As", func(t *testing.T) {
+		rawURL := "https://rpcuser:rpcpass@rpc.example.com/v2/secret-path-key?api_key=secret-query-key"
+		client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("upstream proxy failed: %w", &url.Error{Op: "Post", URL: rawURL, Err: context.DeadlineExceeded})
+		})}
+		rpc := HTTPRPC{Client: client, Getenv: func(string) string { return rawURL }}
+		_, got := rpc.Balance(context.Background(), 42161, agent)
+		assertRedacted(t, got)
+		if !errors.Is(got, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got: %v", got)
+		}
+		var outer *url.Error
+		if !errors.As(got, &outer) {
+			t.Fatalf("expected outer *url.Error, got: %v", got)
+		}
+		var inner *url.Error
+		if !errors.As(outer.Err, &inner) {
+			t.Fatalf("expected inner *url.Error, got: %v", outer.Err)
+		}
+		if inner.URL != "https://rpc.example.com/<redacted>" {
+			t.Fatalf("inner.URL = %q, want redacted", inner.URL)
+		}
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

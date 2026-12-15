@@ -2,17 +2,23 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	v2 "github.com/oku-trade/oku-cli/pkg/gen/gfxcafe/oku/account/v2"
 	"github.com/oku-trade/oku-cli/pkg/journal"
+	"github.com/oku-trade/oku-cli/pkg/onchain"
+	"github.com/oku-trade/oku-cli/pkg/onchain/onchaintest"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -177,24 +183,34 @@ func TestRouterForUsesChainConfig(t *testing.T) {
 
 func TestSwapMinOutDerivesWithOrWithoutSimulation(t *testing.T) {
 	q := &v2.SimpleSwapQuote{OutAmountRaw: "1000000", SlippagePpm: 5000, Simulation: &v2.SimulationResult{AmountOutRaw: "999000"}}
-	if m, err := swapMinOut(q); err != nil || m.String() != "995000" {
+	if m, err := swapMinOut(q, 5000); err != nil || m.String() != "995000" {
 		t.Fatalf("derived %v %v", m, err)
 	}
+	if _, err := swapMinOut(&v2.SimpleSwapQuote{OutAmountRaw: "1000000", SlippagePpm: 30000}, 5000); err == nil || !strings.Contains(err.Error(), "missing minimum output") {
+		t.Fatalf("must reject derived slippage above requested maxSlippagePpm: %v", err)
+	}
 	q.Simulation.AmountOutRaw = "990000" // simulation below derived minimum
-	if _, err := swapMinOut(q); err == nil {
-		t.Fatal("must reject simulation below minimum")
+	if _, err := swapMinOut(q, 5000); err == nil || !strings.Contains(err.Error(), "simulation below derived minimum") {
+		t.Fatalf("must reject simulation below minimum: %v", err)
 	}
 	q.Simulation = &v2.SimulationResult{Error: "execution reverted"}
-	if _, err := swapMinOut(q); err == nil {
-		t.Fatal("must reject a failed simulation")
+	if _, err := swapMinOut(q, 5000); err == nil || !strings.Contains(err.Error(), "missing minimum output") {
+		t.Fatalf("must reject a failed simulation: %v", err)
 	}
 	q.Simulation = nil // market never simulates (filecoin usor)
-	if m, err := swapMinOut(q); err != nil || m.String() != "995000" {
+	if m, err := swapMinOut(q, 5000); err != nil || m.String() != "995000" {
 		t.Fatalf("no-simulation derived %v %v", m, err)
 	}
 	q = &v2.SimpleSwapQuote{OutAmountRaw: "1000000", MinAmountOutRaw: "990000"}
-	if m, err := swapMinOut(q); err != nil || m.String() != "990000" {
-		t.Fatalf("explicit %v %v", m, err)
+	if m, err := swapMinOut(q, 10_000); err != nil || m.String() != "990000" {
+		t.Fatalf("explicit within 100 bps %v %v", m, err)
+	}
+	if _, err := swapMinOut(q, 5000); err == nil || !strings.Contains(err.Error(), "slippage floor") {
+		t.Fatalf("must reject explicit minAmountOutRaw below 50 bps slippage floor: %v", err)
+	}
+	q = &v2.SimpleSwapQuote{OutAmountRaw: "1000000", MinAmountOutRaw: "995000"}
+	if m, err := swapMinOut(q, 5000); err != nil || m.String() != "995000" {
+		t.Fatalf("explicit at 50 bps boundary %v %v", m, err)
 	}
 }
 
@@ -246,5 +262,447 @@ func TestResolveRouteTokenRejectsChainOutsideInt32(t *testing.T) {
 	var a App
 	if _, err := a.resolveRouteToken(context.Background(), nil, 1<<32, "USDC"); err == nil {
 		t.Fatal("expected chain ID outside int32 range to be rejected")
+	}
+}
+
+func TestCompactAddressesCaseInsensitiveDedup(t *testing.T) {
+	aUpper := "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+	bMid := "0xB000000000000000000000000000000000000000"
+	aLower := strings.ToLower(aUpper)
+
+	got := compactAddresses([]string{aUpper, bMid, aLower})
+	if len(got) != 2 || got[0] != aUpper || got[1] != bMid {
+		t.Fatalf("mixed-case dedup with intervening address: got %v", got)
+	}
+	single1 := compactAddresses([]string{aLower, aUpper})
+	single2 := compactAddresses([]string{aUpper, aLower})
+	if len(single1) != 1 || len(single2) != 1 || single1[0] != aUpper || single2[0] != aUpper {
+		t.Fatalf("duplicate casings should collapse deterministically to %s: got %v / %v", aUpper, single1, single2)
+	}
+}
+
+func TestSwapQuoteRejectsSameTokenDifferentCaseAndCeloAlias(t *testing.T) {
+	h := newHarness(t)
+	h.enroll()
+	h.rpcURL = decimalsRPC(t)
+	tokenUpper := "0xAf88d065e77c8cC2239327C5EDb3A432268e5831"
+	tokenLower := strings.ToLower(tokenUpper)
+	r := h.run("swap", "quote", "--chain", "42161", "--from", tokenUpper, "--to", tokenLower, "--amount", "1", "--json")
+	if r.errCode() != "INVALID_ARGUMENT" || !strings.Contains(r.stdout, "input and output token must differ") {
+		t.Fatalf("mixed-case same token must be rejected: %s", r.stdout)
+	}
+
+	h.rpcChain = "42220"
+	celoAlias := strings.ToLower(nativeTokenAlias(42220))
+	for _, args := range [][]string{
+		{"swap", "quote", "--chain", "42220", "--from", "native", "--to", celoAlias, "--amount", "1", "--json"},
+		{"swap", "quote", "--chain", "42220", "--from", celoAlias, "--to", "native", "--amount", "1", "--json"},
+	} {
+		res := h.run(args...)
+		if res.errCode() != "INVALID_ARGUMENT" || !strings.Contains(res.stdout, "input and output token must differ") {
+			t.Fatalf("Celo native/alias same token %v must be rejected: %s", args, res.stdout)
+		}
+	}
+}
+
+func TestSwapAndBridgeRejectHyperliquidBridge2Recipient(t *testing.T) {
+	for _, recipient := range []string{hyperliquidBridge2, strings.ToLower(hyperliquidBridge2)} {
+		for _, tc := range []struct {
+			name string
+			args []string
+		}{
+			{"swap_quote", []string{"swap", "quote", "--chain", "42161", "--from", "native", "--to", arbitrumUSDC, "--amount", "0.1", "--recipient", recipient, "--json"}},
+			{"swap_prepare", []string{"swap", "prepare", "--chain", "42161", "--from", "native", "--to", arbitrumUSDC, "--amount", "0.1", "--recipient", recipient, "--json"}},
+			{"bridge_quote", []string{"bridge", "quote", "--chain", "42161", "--destination-chain", "8453", "--from", "native", "--to", "native", "--amount", "0.1", "--recipient", recipient, "--json"}},
+			{"bridge_prepare", []string{"bridge", "prepare", "--chain", "42161", "--destination-chain", "8453", "--from", "native", "--to", "native", "--amount", "0.1", "--recipient", recipient, "--json"}},
+		} {
+			t.Run(tc.name+"_"+recipient[:6], func(t *testing.T) {
+				h := newHarness(t)
+				h.enroll()
+				h.rpcURL = decimalsRPC(t)
+				r := h.run(tc.args...)
+				if r.errCode() != "INVALID_ARGUMENT" || !strings.Contains(r.stdout, "Hyperliquid deposit contract") || h.privy.rpcCalls != 0 {
+					t.Fatalf("%s accepted Hyperliquid Bridge2 recipient %s: %s", tc.name, recipient, r.stdout)
+				}
+			})
+		}
+	}
+}
+
+func TestRouteSubmitRejectsHyperliquidBridge2Recipient(t *testing.T) {
+	for _, kind := range []string{"swap", "bridge"} {
+		for _, recipient := range []string{hyperliquidBridge2, strings.ToLower(hyperliquidBridge2)} {
+			t.Run(kind+"_"+recipient[:6], func(t *testing.T) {
+				h := newHarness(t)
+				h.enroll()
+				p := &resolved{Name: "main", Network: "mainnet", Account: acct, APIURL: h.srv.URL}
+				j, err := openJournal(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dst := uint64(42161)
+				if kind == "bridge" {
+					dst = 8453
+				}
+				rec, err := j.CreateOnchain(journal.OnchainIntent{
+					ID:        kind + "-bridge2",
+					Kind:      kind,
+					ChainID:   42161,
+					OutChain:  dst,
+					Sender:    h.fake.agentAddress,
+					Recipient: recipient,
+					Token:     "native",
+					OutToken:  arbitrumUSDC,
+					Amount:    "1000000",
+					OrderID:   "order",
+					QuoteID:   "quote",
+					Route:     "route",
+					Target:    okuRouter,
+					MinOut:    "100",
+					CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+					ExpiresAt: time.Now().Add(3 * time.Minute).UTC().Format(time.RFC3339Nano),
+					Templates: []journal.OnchainTemplate{{ChainID: 42161, To: okuRouter, Value: "0x0"}},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				j.Close()
+				r := h.run(kind, "submit", "--intent", rec.ID, "--digest", rec.Digest, "--json")
+				if r.errCode() != "PAYLOAD_MISMATCH" || !strings.Contains(r.stdout, "Hyperliquid deposit contract") || h.privy.rpcCalls != 0 {
+					t.Fatalf("%s submit accepted Bridge2 recipient: %s", kind, r.stdout)
+				}
+			})
+		}
+	}
+}
+
+func TestSwapPrepareEnforcesSlippageBps(t *testing.T) {
+	input := "0x3333333333333333333333333333333333333333"
+	output := "0x2222222222222222222222222222222222222222"
+
+	cases := []struct {
+		name  string
+		quote map[string]any
+		ok    bool
+	}{
+		{
+			name: "reject_explicit_min_out_below_50bps",
+			quote: map[string]any{
+				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000",
+				"outAmountRaw": "1000000", "minAmountOutRaw": "500000",
+				"netUsdValue": 10, "inUsdValue": 10, "outUsdValue": 10, "priceImpact": 0,
+				"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
+				"simulation": map[string]any{"amountOutRaw": "1000000"},
+			},
+			ok: false,
+		},
+		{
+			name: "reject_missing_min_out_with_30000ppm_slippage",
+			quote: map[string]any{
+				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000",
+				"outAmountRaw": "1000000", "slippagePpm": 30000,
+				"netUsdValue": 10, "inUsdValue": 10, "outUsdValue": 10, "priceImpact": 0,
+				"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
+				"simulation": map[string]any{"amountOutRaw": "1000000"},
+			},
+			ok: false,
+		},
+		{
+			name: "accept_explicit_min_out_at_50bps",
+			quote: map[string]any{
+				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000",
+				"outAmountRaw": "1000000", "minAmountOutRaw": "995000",
+				"netUsdValue": 10, "inUsdValue": 10, "outUsdValue": 10, "priceImpact": 0,
+				"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
+				"simulation": map[string]any{"amountOutRaw": "1000000"},
+			},
+			ok: true,
+		},
+		{
+			name: "accept_missing_min_out_at_5000ppm_slippage",
+			quote: map[string]any{
+				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000",
+				"outAmountRaw": "1000000", "slippagePpm": 5000,
+				"netUsdValue": 10, "inUsdValue": 10, "outUsdValue": 10, "priceImpact": 0,
+				"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
+				"simulation": map[string]any{"amountOutRaw": "1000000"},
+			},
+			ok: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enroll()
+			h.rpcURL = decimalsRPC(t)
+			h.fake.routeReply = func(method string, _ map[string]any) (any, bool) {
+				switch method {
+				case "GetSupportedMarkets":
+					return map[string]any{"markets": []any{map[string]any{"name": "zeroex", "active": true, "supportedChainIds": []int{42161}}}}, true
+				case "Create":
+					return map[string]any{"orderId": "01a15585-427e-70f2-a7e4-7457069b9c0c", "timeline": 1}, true
+				case "GetFlowstreamQuotes":
+					return map[string]any{"timeline": 1, "quotes": map[string]any{"zeroex": map[string]any{"router": "zeroex", "fetched": true, "quoteId": "q", "quote": tc.quote}}}, true
+				}
+				return nil, false
+			}
+			r := h.run("swap", "prepare", "--chain", "42161", "--from", input, "--to", output, "--amount", "10", "--slippage-bps", "50", "--json")
+			if tc.ok {
+				if r.code != 0 || r.data()["state"] != "prepared" || r.data()["min_out"] != "995000" {
+					t.Fatalf("expected prepare success with min_out 995000: %s %s", r.stdout, r.stderr)
+				}
+			} else {
+				if r.errCode() != "REJECTED" || !strings.Contains(r.stdout, "min_out_invalid") {
+					t.Fatalf("expected REJECTED with min_out_invalid: %s", r.stdout)
+				}
+			}
+		})
+	}
+}
+
+func TestQuoteSpenderAndConsistentSwapApprovalsZeroReset(t *testing.T) {
+	zeroAp := makeApprovalPayloadV2(t, arbitrumUSDC, okuRouter, "0")
+	exactAp := makeApprovalPayloadV2(t, arbitrumUSDC, okuRouter, "1000000")
+	otherSpenderAp := makeApprovalPayloadV2(t, arbitrumUSDC, "0x1111111111111111111111111111111111111111", "0")
+
+	if got := quoteSpender([]*v2.ApprovalPayloadV2{zeroAp, exactAp}, arbitrumUSDC, "1000000"); !strings.EqualFold(got, okuRouter) {
+		t.Fatalf("quoteSpender rejected zero-reset sequence: %q", got)
+	}
+	for _, bad := range [][]*v2.ApprovalPayloadV2{
+		{zeroAp},
+		{exactAp, zeroAp},
+		{zeroAp, zeroAp, exactAp},
+		{otherSpenderAp, exactAp},
+	} {
+		if got := quoteSpender(bad, arbitrumUSDC, "1000000"); got != "" {
+			t.Fatalf("quoteSpender accepted invalid approval sequence: %q", got)
+		}
+	}
+
+	legacySingle := []*v2.ApprovalPayload{{ChainId: 42161, Address: arbitrumUSDC, Approvee: okuRouter, Amount: "1000000"}}
+	legacyReset := []*v2.ApprovalPayload{
+		{ChainId: 42161, Address: arbitrumUSDC, Approvee: okuRouter, Amount: "0"},
+		{ChainId: 42161, Address: arbitrumUSDC, Approvee: okuRouter, Amount: "1000000"},
+	}
+	if !consistentSwapApprovals(legacySingle, []*v2.ApprovalPayloadV2{zeroAp, exactAp}, 42161, arbitrumUSDC, "1000000") {
+		t.Fatal("single legacy approval with zero-reset v2 approval rejected")
+	}
+	if !consistentSwapApprovals(legacyReset, []*v2.ApprovalPayloadV2{zeroAp, exactAp}, 42161, arbitrumUSDC, "1000000") {
+		t.Fatal("zero-reset legacy and v2 approvals rejected")
+	}
+	if consistentSwapApprovals([]*v2.ApprovalPayload{{ChainId: 42161, Address: arbitrumUSDC, Approvee: okuRouter, Amount: "0"}}, []*v2.ApprovalPayloadV2{zeroAp, exactAp}, 42161, arbitrumUSDC, "1000000") {
+		t.Fatal("zero-only legacy approval accepted")
+	}
+	if consistentSwapApprovals([]*v2.ApprovalPayload{legacyReset[1], legacyReset[0]}, []*v2.ApprovalPayloadV2{zeroAp, exactAp}, 42161, arbitrumUSDC, "1000000") {
+		t.Fatal("reversed legacy approval accepted")
+	}
+}
+
+func TestSwapSubmitPrependsZeroResetOnNonzeroAllowanceInBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		amount    int64
+		allowance string // hex
+	}{
+		{"partial_allowance", 1_000_000, "0x64"}, // 100 < 1,000,000
+		{"covered_allowance", 100, "0xc8"},       // 200 >= 100 (USDT reverts approve(100) without reset)
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.enroll()
+			agent := h.fake.agentAddress
+			input := common.HexToAddress("0x3333333333333333333333333333333333333333")
+			output := common.HexToAddress("0x2222222222222222222222222222222222222222")
+			target := common.HexToAddress("0x5555555555555555555555555555555555555555")
+			amount := big.NewInt(tc.amount)
+			swapData := mustPackRouter(t, "fillQuoteTokenToToken", input, output, target, target, []byte{1}, amount, big.NewInt(0), common.HexToAddress(agent), testWarrant{big.NewInt(0), big.NewInt(0), big.NewInt(0), common.Address{}, []byte{}})
+			zeroApproveData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(okuRouter[2:]) + strings.Repeat("0", 64)
+			approveData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(okuRouter[2:]) + fmt.Sprintf("%064x", amount)
+
+			h.fake.routeReply = func(method string, _ map[string]any) (any, bool) {
+				switch method {
+				case "UpdateQuoteSelect":
+					return map[string]any{"router": "route", "quoteId": "quote"}, true
+				case "ConfirmQuoteSelect", "Finish":
+					return map[string]any{}, true
+				case "GetQuotes":
+					return map[string]any{"quotes": map[string]any{"route": map[string]any{"router": "route", "quoteId": "quote", "quote": map[string]any{
+						"minAmountOutRaw": "100", "simulation": map[string]any{"amountOutRaw": "100"},
+						"approvalsV2": []any{map[string]any{"to": input.Hex(), "functionName": "approve", "values": map[string]any{"spender": okuRouter, "amount": amount.String()}}},
+					}}}}, true
+				case "GetExecutionInfo":
+					return map[string]any{"info": map[string]any{"trade": map[string]any{"chainId": "42161", "to": okuRouter, "value": "0", "data": swapData}}}, true
+				}
+				return nil, false
+			}
+			batchHash := "0x" + strings.Repeat("cc", 32)
+			sent := func() bool { return len(h.privy.batches) > 0 }
+			rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Method string `json:"method"`
+					Params []any  `json:"params"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				switch req.Method {
+				case "eth_chainId":
+					fmt.Fprint(w, `{"result":"0xa4b1"}`)
+				case "eth_getCode":
+					fmt.Fprint(w, `{"result":"0x6080"}`)
+				case "eth_getBalance":
+					fmt.Fprint(w, `{"result":"0xde0b6b3a7640000"}`)
+				case "eth_gasPrice", "eth_maxPriorityFeePerGas":
+					fmt.Fprint(w, `{"result":"0x1"}`)
+				case "eth_feeHistory":
+					fmt.Fprint(w, `{"result":{"baseFeePerGas":["0x1","0x1"]}}`)
+				case "eth_estimateGas":
+					fmt.Fprint(w, `{"result":"0x5208"}`)
+				case "eth_call":
+					callObj, _ := req.Params[0].(map[string]any)
+					callData, _ := callObj["data"].(string)
+					if strings.HasPrefix(callData, "0xdd62ed3e") {
+						fmt.Fprintf(w, `{"result":%q}`, tc.allowance)
+						return
+					}
+					fmt.Fprint(w, `{"result":"0xffffffffffffffff"}`)
+				case "eth_blockNumber":
+					if sent() {
+						fmt.Fprint(w, `{"result":"0x60"}`)
+						return
+					}
+					fmt.Fprint(w, `{"result":"0x40"}`)
+				case "eth_getTransactionCount":
+					n := "0x5"
+					tag, _ := req.Params[1].(string)
+					block, ok := new(big.Int).SetString(strings.TrimPrefix(tag, "0x"), 16)
+					if sent() && (tag == "latest" || tag == "pending" || ok && block.Int64() >= 0x45) {
+						n = "0x6"
+					}
+					fmt.Fprintf(w, `{"result":%q}`, n)
+				case "eth_getBlockByNumber":
+					if full, _ := req.Params[1].(bool); full {
+						batchInput := onchaintest.KernelBatch([]onchaintest.Call{
+							{To: input.Hex(), Data: zeroApproveData},
+							{To: input.Hex(), Data: approveData},
+							{To: okuRouter, Data: swapData},
+						})
+						fmt.Fprintf(w, `{"result":{"transactions":[{"hash":%q,"from":%q,"to":%q,"input":%q,"nonce":"0x5"}]}}`, batchHash, agent, agent, batchInput)
+						return
+					}
+					fmt.Fprintf(w, `{"result":{"hash":%q}}`, batchHash)
+				case "eth_getTransactionReceipt":
+					fmt.Fprintf(w, `{"result":{"status":"0x1","transactionHash":%q,"blockHash":%q,"blockNumber":"0x45"}}`, batchHash, batchHash)
+				default:
+					t.Errorf("unexpected RPC %s", req.Method)
+				}
+			}))
+			defer rpc.Close()
+			h.rpcURL = rpc.URL
+			p := &resolved{Name: "main", Network: "mainnet", Account: acct, APIURL: h.srv.URL}
+			j, err := openJournal(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := j.CreateOnchain(journal.OnchainIntent{
+				ID:        "swap-usdt-reset-" + tc.name,
+				Kind:      "swap",
+				ChainID:   42161,
+				OutChain:  42161,
+				Sender:    agent,
+				Recipient: agent,
+				Token:     input.Hex(),
+				OutToken:  output.Hex(),
+				Amount:    amount.String(),
+				OrderID:   "order",
+				QuoteID:   "quote",
+				Route:     "route",
+				Target:    okuRouter,
+				Spender:   okuRouter,
+				MinOut:    "100",
+				CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+				ExpiresAt: time.Now().Add(3 * time.Minute).UTC().Format(time.RFC3339Nano),
+				Templates: []journal.OnchainTemplate{{ChainID: 42161, To: okuRouter, Value: "0x0"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.Close()
+			r := h.run("swap", "submit", "--intent", rec.ID, "--digest", rec.Digest, "--json")
+			if r.code != 0 || r.data()["state"] != "confirmed" {
+				t.Fatalf("swap submit with %s: %s %s", tc.name, r.stdout, r.stderr)
+			}
+			if len(h.privy.batches) != 1 || len(h.privy.batches[0]) != 3 {
+				t.Fatalf("expected 3-call batch [approve(0), approve(amount), swap], got %+v", h.privy.batches)
+			}
+			calls := h.privy.batches[0]
+			if !strings.EqualFold(calls[0]["to"], input.Hex()) || calls[0]["data"] != zeroApproveData ||
+				!strings.EqualFold(calls[1]["to"], input.Hex()) || calls[1]["data"] != approveData ||
+				!strings.EqualFold(calls[2]["to"], okuRouter) || calls[2]["data"] != swapData {
+				t.Fatalf("unexpected 3-call batch: %+v", calls)
+			}
+		})
+	}
+}
+
+func TestPrependZeroResetApprovalCases(t *testing.T) {
+	token := "0x3333333333333333333333333333333333333333"
+	owner := "0x4444444444444444444444444444444444444444"
+	amount := big.NewInt(1_000_000)
+	approveData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(okuRouter[2:]) + fmt.Sprintf("%064x", amount)
+	two := []journal.OnchainTemplate{
+		{ChainID: 42161, To: token, Value: "0x0", Data: approveData, Token: token, Amount: onchain.Hex(amount)},
+		{ChainID: 42161, To: okuRouter, Value: "0x0", Data: "0xdeadbeef", Token: token, Amount: onchain.Hex(amount), Spender: okuRouter},
+	}
+	for _, tc := range []struct {
+		name      string
+		allowance string
+		batchMode bool
+		wantLen   int
+	}{
+		{"seq_zero_allowance", "0x0", false, 2},
+		{"seq_partial_allowance", "0x64", false, 3},
+		{"seq_exact_allowance", onchain.Hex(amount), false, 2},
+		{"seq_higher_allowance", "0xffffffff", false, 2},
+		{"batch_zero_allowance", "0x0", true, 2},
+		{"batch_partial_allowance", "0x64", true, 3},
+		{"batch_exact_allowance", onchain.Hex(amount), true, 3},
+		{"batch_higher_allowance", "0xffffffff", true, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rpcSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Method string `json:"method"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				switch req.Method {
+				case "eth_chainId":
+					fmt.Fprint(w, `{"result":"0xa4b1"}`)
+				case "eth_call":
+					fmt.Fprintf(w, `{"result":%q}`, tc.allowance)
+				default:
+					t.Errorf("unexpected RPC %s", req.Method)
+				}
+			}))
+			defer rpcSrv.Close()
+			rpc := onchain.HTTPRPC{Client: rpcSrv.Client(), Getenv: func(k string) string {
+				if k == "OKU_RPC_URL_42161" {
+					return rpcSrv.URL
+				}
+				return ""
+			}}
+			got, err := prependZeroResetApproval(context.Background(), rpc, 42161, owner, two, tc.batchMode)
+			if err != nil {
+				t.Fatalf("prependZeroResetApproval: %v", err)
+			}
+			if len(got) != tc.wantLen {
+				t.Fatalf("len = %d, want %d", len(got), tc.wantLen)
+			}
+			if len(got) == 3 {
+				wantZeroData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(okuRouter[2:]) + strings.Repeat("0", 64)
+				if !strings.EqualFold(got[0].To, token) || got[0].Data != wantZeroData || !strings.EqualFold(got[0].Token, token) || got[0].Amount != "0x0" {
+					t.Fatalf("unexpected zero-reset template: %+v", got[0])
+				}
+			}
+		})
 	}
 }

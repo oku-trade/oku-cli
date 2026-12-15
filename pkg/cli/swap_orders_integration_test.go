@@ -69,7 +69,7 @@ func TestSwapOrdersExecutableLifecycle(t *testing.T) {
 			return map[string]any{"orderId": "01a15585-427e-70f2-a7e4-7457069b9c0c", "timeline": 1}, true
 		case "GetFlowstreamQuotes":
 			return map[string]any{"timeline": 1, "quotes": map[string]any{"zeroex": map[string]any{"router": "zeroex", "fetched": true, "quoteId": "q", "quote": map[string]any{
-				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "90", "outAmountRaw": "100", "netUsdValue": 1,
+				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "99", "outAmountRaw": "100", "netUsdValue": 1,
 				"inUsdValue": inUSD, "outUsdValue": outUSD,
 				"inToken": map[string]any{"address": token}, "outToken": map[string]any{"address": "0x0000000000000000000000000000000000000000"},
 				"simulation": map[string]any{"amountOutRaw": "100"},

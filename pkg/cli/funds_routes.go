@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,7 +32,7 @@ const (
 )
 
 func routeFlags(bridge bool) []urfave.Flag {
-	flags := []urfave.Flag{&urfave.StringFlag{Name: "chain", Usage: "source EVM chain ID supported by Oku swap, e.g. 42161, 8453, 10, 137"}, &urfave.StringFlag{Name: "from", Usage: "input token address, unambiguous symbol, or native (also 0x0 or 0xEeee address)"}, &urfave.StringFlag{Name: "to", Usage: "output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address)"}, &urfave.StringFlag{Name: "amount", Usage: "exact input decimal amount or max/all (full onchain balance)"}, &urfave.StringFlag{Name: "gas-reserve", Usage: "native gas reserve in native units for max/all (default 0.001, Ethereum 0.01)"}, &urfave.StringFlag{Name: "keep", Usage: "native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve)"}, &urfave.IntFlag{Name: "slippage-bps", Value: 50, Usage: "maximum slippage in basis points, 0-300"}, &urfave.StringFlag{Name: "recipient", Usage: "EVM recipient (default: agent wallet)"}, &urfave.StringFlag{Name: "route", Usage: "select only this swap router or bridge"}, &urfave.BoolFlag{Name: "no-intent", Usage: "exclude typed-data intent routes"}, &urfave.IntFlag{Name: "max-loss-bps", Usage: "swap guardrail: refuse prepare when market loss (excluding the Oku fee) exceeds this many bps (default 500)"}, &urfave.BoolFlag{Name: "allow-high-impact", Usage: "swap guardrail override: prepare even when the priced loss exceeds --max-loss-bps (small chains, mispriced oracles)"}}
+	flags := []urfave.Flag{&urfave.StringFlag{Name: "chain", Usage: "source EVM chain ID supported by Oku swap, e.g. 42161, 8453, 10, 137"}, &urfave.StringFlag{Name: "from", Usage: "input token address, unambiguous symbol, or native (also 0x0 or 0xEeee address)"}, &urfave.StringFlag{Name: "to", Usage: "output token address, unambiguous symbol, or native (also 0x0 or 0xEeee address)"}, &urfave.StringFlag{Name: "amount", Usage: "exact input decimal amount or max/all (full onchain balance)"}, &urfave.StringFlag{Name: "gas-reserve", Usage: "override estimated native gas reserve in native units for max/all"}, &urfave.StringFlag{Name: "keep", Usage: "native only: with max/all, also keep this many native units on top of the gas reserve (Monad always keeps its 10 MON protocol reserve)"}, &urfave.IntFlag{Name: "slippage-bps", Value: 50, Usage: "maximum slippage in basis points, 0-300"}, &urfave.StringFlag{Name: "recipient", Usage: "EVM recipient (default: agent wallet)"}, &urfave.StringFlag{Name: "route", Usage: "select only this swap router or bridge"}, &urfave.BoolFlag{Name: "no-intent", Usage: "exclude typed-data intent routes"}, &urfave.IntFlag{Name: "max-loss-bps", Usage: "swap guardrail: refuse prepare when market loss (excluding the Oku fee) exceeds this many bps (default 500)"}, &urfave.BoolFlag{Name: "allow-high-impact", Usage: "swap guardrail override: prepare even when the priced loss exceeds --max-loss-bps (small chains, mispriced oracles)"}}
 	if bridge {
 		flags = append(flags, &urfave.StringFlag{Name: "destination-chain", Usage: "destination EVM chain ID"})
 	}
@@ -134,7 +135,6 @@ func (a *App) resolveRouteToken(ctx context.Context, c *api.Client, chain uint64
 			candidates = append(candidates, hit.Token.Address)
 		}
 	}
-	sort.Strings(candidates)
 	candidates = compactAddresses(candidates)
 	if len(candidates) != 1 {
 		return "", output.Errorf(output.CodeInvalidArgument, "symbol %q on chain %d has %d matches: %s; use an address", name, chain, len(candidates), strings.Join(candidates, ", "))
@@ -142,8 +142,15 @@ func (a *App) resolveRouteToken(ctx context.Context, c *api.Client, chain uint64
 	return candidates[0], nil
 }
 func compactAddresses(in []string) []string {
-	out := []string{}
-	for _, s := range in {
+	sorted := slices.Clone(in)
+	slices.SortFunc(sorted, func(a, b string) int {
+		if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	out := make([]string, 0, len(sorted))
+	for _, s := range sorted {
 		if len(out) == 0 || !strings.EqualFold(out[len(out)-1], s) {
 			out = append(out, s)
 		}
@@ -188,11 +195,15 @@ func consistentSwapApprovals(legacy []*v2.ApprovalPayload, modern []*v2.Approval
 		return true
 	}
 	spender := quoteSpender(modern, token, amount)
-	if router == "" || !strings.EqualFold(spender, router) || len(modern) == 0 {
+	if router == "" || !strings.EqualFold(spender, router) || len(modern) == 0 || len(legacy) > 2 {
 		return false
 	}
-	for _, approval := range legacy {
-		if approval == nil || approval.ChainId != int64(chain) || !strings.EqualFold(approval.Address, token) || !strings.EqualFold(approval.Approvee, spender) || approval.Amount != amount {
+	for i, approval := range legacy {
+		wantAmount := amount
+		if len(legacy) == 2 && i == 0 {
+			wantAmount = "0"
+		}
+		if approval == nil || approval.ChainId != int64(chain) || !strings.EqualFold(approval.Address, token) || !strings.EqualFold(approval.Approvee, spender) || approval.Amount != wantAmount {
 			return false
 		}
 	}
@@ -224,20 +235,33 @@ func swapFee(info *v2.FeeInfo, inRaw string, inUSD, outUSD float64) (string, str
 	return raw, token, usd, impact
 }
 
-// swapMinOut returns the quote's minimum output. Some canoe markets (lusor,
-// icecreamswap) omit minAmountOutRaw, and some (filecoin usor) never simulate;
-// their swap calldata still carries the slippage bound. Then derive
-// out*(1-slippage) from the quote's own output and slippage. A simulation
-// that ran must meet it; a failed simulation is refused.
-func swapMinOut(v *v2.SimpleSwapQuote) (*big.Int, error) {
-	if v.MinAmountOutRaw != "" {
-		return positiveRaw(v.MinAmountOutRaw)
+// swapMinOut returns the quote's minimum output and verifies it honors
+// maxSlippagePpm (the caller's requested --slippage-bps in ppm). Some canoe
+// markets (lusor, icecreamswap) omit minAmountOutRaw, and some (filecoin usor)
+// never simulate; their swap calldata still carries the slippage bound. Then
+// derive out*(1-slippage) from the quote's own output and slippage. A
+// simulation that ran must meet it; a failed simulation is refused.
+func swapMinOut(v *v2.SimpleSwapQuote, maxSlippagePpm int32) (*big.Int, error) {
+	if maxSlippagePpm < 0 || maxSlippagePpm > 30_000 {
+		return nil, errors.New("slippage out of range")
 	}
 	out, err := positiveRaw(v.OutAmountRaw)
 	if err != nil {
 		return nil, err
 	}
-	if v.IntentBased || v.SlippagePpm <= 0 || v.SlippagePpm > 30_000 || v.Simulation != nil && v.Simulation.Error != "" {
+	floorMin := new(big.Int).Mul(out, big.NewInt(int64(1_000_000-maxSlippagePpm)))
+	floorMin.Quo(floorMin, big.NewInt(1_000_000))
+	if v.MinAmountOutRaw != "" {
+		min, err := positiveRaw(v.MinAmountOutRaw)
+		if err != nil {
+			return nil, err
+		}
+		if min.Cmp(floorMin) < 0 {
+			return nil, fmt.Errorf("minimum output %s below %d ppm slippage floor %s", min, maxSlippagePpm, floorMin)
+		}
+		return min, nil
+	}
+	if v.IntentBased || v.SlippagePpm <= 0 || v.SlippagePpm > 30_000 || v.SlippagePpm > maxSlippagePpm || v.Simulation != nil && v.Simulation.Error != "" {
 		return nil, errors.New("missing minimum output")
 	}
 	min := new(big.Int).Mul(out, big.NewInt(int64(1_000_000-v.SlippagePpm)))
@@ -374,6 +398,9 @@ func (a *App) routeInputs(e *env, kind string, prepare bool) (*resolvedWallet, *
 	if !onchain.ValidAddress(recipient) {
 		return nil, nil, routeQuote{}, output.Errorf(output.CodeInvalidArgument, "invalid recipient")
 	}
+	if isHyperliquidBridge2(recipient) {
+		return nil, nil, routeQuote{}, output.Errorf(output.CodeInvalidArgument, "recipient cannot be the Hyperliquid deposit contract")
+	}
 	c := e.client(w.profile)
 	ctx, cancel := e.requestCtx()
 	defer cancel()
@@ -385,8 +412,16 @@ func (a *App) routeInputs(e *env, kind string, prepare bool) (*resolvedWallet, *
 	if err != nil {
 		return nil, nil, routeQuote{}, err
 	}
-	if from == to && chain == dst {
-		return nil, nil, routeQuote{}, output.Errorf(output.CodeInvalidArgument, "input and output token must differ")
+	if chain == dst {
+		same := strings.EqualFold(from, to)
+		if !same && kind == "swap" {
+			if alias := nativeTokenAlias(chain); alias != "" {
+				same = (from == "native" && strings.EqualFold(to, alias)) || (to == "native" && strings.EqualFold(from, alias))
+			}
+		}
+		if same {
+			return nil, nil, routeQuote{}, output.Errorf(output.CodeInvalidArgument, "input and output token must differ")
+		}
 	}
 	decimals := big.NewInt(18)
 	if from != "native" {
@@ -423,6 +458,9 @@ func (a *App) routeInputs(e *env, kind string, prepare bool) (*resolvedWallet, *
 			if to == "native" {
 				to = alias
 			}
+		}
+		if strings.EqualFold(from, to) {
+			return nil, nil, routeQuote{}, output.Errorf(output.CodeInvalidArgument, "input and output token must differ")
 		}
 	}
 	return w, c, routeQuote{Chain: chain, OutChain: dst, InToken: from, OutToken: to, InAmount: amount.String(), Recipient: recipient, amountText: amountText, ResolvedAmount: amountText, AmountSource: amountSource}, nil
@@ -593,12 +631,12 @@ func (a *App) fetchRouteAttempt(ctx context.Context, e *env, kind string, prepar
 				if entry != nil && entry.Fetched && entry.Quote != nil && entry.Error == nil {
 					answered, quoted = true, true
 				}
-				if reason := swapRejectReason(entry, q, noIntent); reason != "" {
+				if reason := swapRejectReason(entry, q, noIntent, ppm); reason != "" {
 					reasons[strings.ToLower(key)] = reason
 					continue
 				}
 				v := entry.Quote
-				min, _ := swapMinOut(v)
+				min, _ := swapMinOut(v, ppm)
 				// Prefer routes inside the selection bound; a high-impact route is
 				// only chosen when no in-bound route exists, and is then flagged.
 				inBound := v.IntentBased || acceptableSwapImpact(v)
@@ -762,18 +800,22 @@ func filterRoute(names []string, forced string) []string {
 	return nil
 }
 func quoteSpender(approvals []*v2.ApprovalPayloadV2, token, amount string) string {
-	if len(approvals) == 0 {
+	if len(approvals) == 0 || len(approvals) > 2 || amount == "" || amount == "0" {
 		return ""
 	}
 	spender := ""
-	for _, ap := range approvals {
+	for i, ap := range approvals {
 		if ap == nil || !strings.EqualFold(ap.To, token) || ap.FunctionName != "approve" || ap.Values == nil {
 			return ""
 		}
 		v := ap.Values.AsMap()
 		s, _ := v["spender"].(string)
 		raw := fmt.Sprint(v["amount"])
-		if !onchain.ValidAddress(s) || raw != amount || spender != "" && !strings.EqualFold(spender, s) {
+		want := amount
+		if len(approvals) == 2 && i == 0 {
+			want = "0"
+		}
+		if !onchain.ValidAddress(s) || raw != want || spender != "" && !strings.EqualFold(spender, s) {
 			return ""
 		}
 		spender = s
@@ -968,7 +1010,7 @@ func backendReason(msg string) string {
 }
 
 // swapRejectReason returns why a swap route is ineligible, or "" if usable.
-func swapRejectReason(entry *v2.SimpleSwapQuoteInformation, q routeQuote, noIntent bool) string {
+func swapRejectReason(entry *v2.SimpleSwapQuoteInformation, q routeQuote, noIntent bool, maxSlippagePpm int32) string {
 	switch {
 	case entry == nil:
 		return "not_answered"
@@ -996,7 +1038,7 @@ func swapRejectReason(entry *v2.SimpleSwapQuoteInformation, q routeQuote, noInte
 	if ie != nil || input.String() != q.InAmount {
 		return fmt.Sprintf("amount_mismatch: got %s want %s", v.InAmountRaw, q.InAmount)
 	}
-	if _, me := swapMinOut(v); me != nil {
+	if _, me := swapMinOut(v, maxSlippagePpm); me != nil {
 		return "min_out_invalid"
 	}
 	if v.IntentBased {

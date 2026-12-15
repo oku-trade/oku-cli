@@ -23,7 +23,7 @@ func TestSwapQuoteCollectsFlowstreamAcrossPolls(t *testing.T) {
 	agent := h.fake.agentAddress
 	quote := func(router, quoteID, net string) map[string]any {
 		return map[string]any{"router": router, "fetched": true, "quoteId": quoteID, "quote": map[string]any{
-			"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "90", "outAmountRaw": "100", "netUsdValue": net, "priceImpact": -0.001,
+			"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "99", "outAmountRaw": "100", "netUsdValue": net, "priceImpact": -0.001,
 			"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
 			"simulation": map[string]any{"amountOutRaw": "100"},
 		}}
@@ -126,7 +126,7 @@ func TestSwapQuoteStopsWhenServerSubstitutesRouters(t *testing.T) {
 		case "GetFlowstreamQuotes":
 			polls++
 			return map[string]any{"timeline": 1, "quotes": map[string]any{"directwrap": map[string]any{"router": "directwrap", "fetched": true, "quoteId": "q-wrap", "quote": map[string]any{
-				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "90", "outAmountRaw": "100", "netUsdValue": "10", "priceImpact": 0,
+				"chainId": 42161, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "99", "outAmountRaw": "100", "netUsdValue": "10", "priceImpact": 0,
 				"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
 				"simulation": map[string]any{"amountOutRaw": "100"},
 			}}}}, true
@@ -166,7 +166,7 @@ func TestSwapQuoteUsesPerChainRouter(t *testing.T) {
 			return map[string]any{"orderId": "01a15585-427e-70f2-a7e4-7457069b9c0c", "timeline": 1}, true
 		case "GetFlowstreamQuotes":
 			return map[string]any{"timeline": 1, "quotes": map[string]any{"zeroex": map[string]any{"router": "zeroex", "fetched": true, "quoteId": "q", "quote": map[string]any{
-				"chainId": chain, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "90", "outAmountRaw": "100", "netUsdValue": "10", "priceImpact": 0,
+				"chainId": chain, "isExactIn": true, "inAmountRaw": "10000000", "minAmountOutRaw": "99", "outAmountRaw": "100", "netUsdValue": "10", "priceImpact": 0,
 				"inToken": map[string]any{"address": input}, "outToken": map[string]any{"address": output},
 				"simulation": map[string]any{"amountOutRaw": "100"},
 			}}}}, true

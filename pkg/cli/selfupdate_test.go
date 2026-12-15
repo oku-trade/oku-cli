@@ -276,9 +276,21 @@ func TestSelfUpdateManagedAndDevRefusal(t *testing.T) {
 			t.Fatalf("%s: %d %s", exe, r.code, r.out)
 		}
 	}
-	r := runSelfUpdate(t, "dev", installedExe(t), srv.URL)
-	if r.code == 0 || !strings.Contains(r.out, "make install") {
-		t.Fatalf("dev build: %d %s", r.code, r.out)
+	for _, ver := range []string{
+		"dev",
+		"v0.0.14-3-gabcdef",
+		"v0.0.14-dirty",
+		"v0.0.14-3-gabcdef-dirty",
+		"v1.3.0-rc.1-dirty",
+	} {
+		exe := installedExe(t)
+		r := runSelfUpdate(t, ver, exe, srv.URL)
+		if r.code == 0 || errCode(r) != "FILE_EXISTS" || !strings.Contains(r.out, "make install") {
+			t.Fatalf("dev build %q: %d %s", ver, r.code, r.out)
+		}
+		if got, _ := os.ReadFile(exe); string(got) != fakeBinary("v0.0.1") {
+			t.Fatalf("dev build %q: binary was modified", ver)
+		}
 	}
 }
 
@@ -353,5 +365,163 @@ func TestSelfUpdateCheckNpmRegistryFailureWarns(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in %q", want, out.String())
 		}
+	}
+}
+
+func TestParseSemverValidation(t *testing.T) {
+	valid := []string{
+		"v0.0.0",
+		"v1.3.0",
+		"1.3.0",
+		"v1.3.0-0",
+		"v1.3.0-0a",
+		"v1.3.0-rc.1",
+		"v1.3.0+001",
+		"v1.3.0+build.01",
+		"v1.3.0-rc.1+build.1",
+		"v1.3.0+build-1",
+	}
+	for _, s := range valid {
+		if _, ok := parseSemver(s); !ok {
+			t.Errorf("parseSemver(%q) = false, want true", s)
+		}
+	}
+	invalid := []string{
+		"",
+		"dev",
+		"v1.2",
+		"v1.2.3.4",
+		"v01.02.03",
+		"v1.02.0",
+		"v1.2.03",
+		"v1.0.0-01",
+		"v1.0.0-rc.01",
+		"v1.2.3-",
+		"v1.2.3-rc..1",
+		"v1.2.3-.rc",
+		"v1.2.3-rc.",
+		"v1.2.3-rc_1",
+		"v1.2.3-rc 1",
+		"v1.2.3+",
+		"v1.2.3+a..b",
+		"v1.2.3+a_b",
+		"v+1.2.3",
+		"v-1.2.3",
+	}
+	for _, s := range invalid {
+		if _, ok := parseSemver(s); ok {
+			t.Errorf("parseSemver(%q) = true, want false", s)
+		}
+	}
+}
+
+func TestSelfUpdateDevBuildVersion(t *testing.T) {
+	devVersions := []string{
+		"",
+		"dev",
+		"v0.0.14-dirty",
+		"v0.0.14-3-gabcdef",
+		"v0.0.14-3-gabcdef-dirty",
+		"v1.3.0-rc.1-2-g0123456",
+		"v1.3.0-rc.1-dirty",
+	}
+	for _, v := range devVersions {
+		if !isDevBuildVersion(v) {
+			t.Errorf("isDevBuildVersion(%q) = false, want true", v)
+		}
+	}
+	releaseVersions := []string{
+		"v0.0.14",
+		"v1.3.0",
+		"v1.3.0-rc.1",
+		"v1.3.0-beta.2",
+		"v1.3.0-alpha",
+		"v1.3.0+build.1",
+	}
+	for _, v := range releaseVersions {
+		if isDevBuildVersion(v) {
+			t.Errorf("isDevBuildVersion(%q) = true, want false", v)
+		}
+	}
+}
+
+func TestSemverPrecedence(t *testing.T) {
+	mustParse := func(s string) semver {
+		t.Helper()
+		sv, ok := parseSemver(s)
+		if !ok {
+			t.Fatalf("parseSemver(%q) failed", s)
+		}
+		return sv
+	}
+
+	// SemVer 2.0.0 §11 precedence order (strictly increasing).
+	ordered := []string{
+		"v1.3.0-alpha",
+		"v1.3.0-alpha.1",
+		"v1.3.0-alpha.beta",
+		"v1.3.0-beta",
+		"v1.3.0-beta.2",
+		"v1.3.0-beta.11",
+		"v1.3.0-rc.1",
+		"v1.3.0-rc.2",
+		"v1.3.0-rc.10",
+		"v1.3.0",
+		"v1.3.1-alpha",
+		"v1.3.1",
+	}
+	for i := range ordered {
+		a := mustParse(ordered[i])
+		for j := range ordered {
+			b := mustParse(ordered[j])
+			got := a.cmp(b)
+			want := 0
+			if i < j {
+				want = -1
+			} else if i > j {
+				want = 1
+			}
+			if got != want {
+				t.Errorf("cmp(%q, %q) = %d, want %d", ordered[i], ordered[j], got, want)
+			}
+		}
+	}
+
+	// Build metadata must be ignored for precedence.
+	equalPairs := [][2]string{
+		{"v1.3.0+build.1", "v1.3.0"},
+		{"v1.3.0+build-1", "v1.3.0"},
+		{"v1.3.0-rc.1+build.1", "v1.3.0-rc.1+build.2"},
+		{"v1.3.0-rc.1+20261215", "v1.3.0-rc.1"},
+	}
+	for _, p := range equalPairs {
+		a, b := mustParse(p[0]), mustParse(p[1])
+		if got := a.cmp(b); got != 0 {
+			t.Errorf("cmp(%q, %q) = %d, want 0", p[0], p[1], got)
+		}
+	}
+}
+
+func TestSelfUpdateCheckPrereleaseToFinal(t *testing.T) {
+	exe := installedExe(t)
+	f := &fakeRelease{
+		tag:     "v1.3.0",
+		archive: makeTarGz(t, []tarEntry{{"oku", fakeBinary("v1.3.0"), 0o755}}),
+		sums:    goodSums("v1.3.0"),
+	}
+	srv := f.server(t)
+
+	chk := runSelfUpdate(t, "v1.3.0-rc.1", exe, srv.URL, "--check")
+	data, _ := chk.env["data"].(map[string]any)
+	if chk.code != 0 || data["latest"] != "v1.3.0" || data["update_available"] != true {
+		t.Fatalf("check from rc to final: %d %s", chk.code, chk.out)
+	}
+
+	r := runSelfUpdate(t, "v1.3.0-rc.1", exe, srv.URL)
+	if r.code != 0 {
+		t.Fatalf("update from rc to final failed: %s", r.out)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != fakeBinary("v1.3.0") {
+		t.Fatalf("binary not replaced: %q", got)
 	}
 }

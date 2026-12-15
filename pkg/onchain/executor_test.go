@@ -2,8 +2,12 @@ package onchain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -346,5 +350,209 @@ func TestPreflightJournalFailureIsUnknown(t *testing.T) {
 	err := x.ExecuteBatch(context.Background(), swapIntent(), b, b)
 	if !errors.Is(err, ErrUnknown) || errors.Is(err, ErrNotBroadcast) || b.sends != 0 {
 		t.Fatalf("err=%v sends=%d", err, b.sends)
+	}
+}
+
+func TestValidAddress(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"lowercase", "0x0123456789abcdef0123456789abcdef01234567", true},
+		{"uppercase", "0x0123456789ABCDEF0123456789ABCDEF01234567", true},
+		{"mixed", "0xd6CEDDe84be40893d153Be9d467CD6aD37875b28", true},
+		{"leading minus", "0x-000000000000000000000000000000000000001", false},
+		{"leading plus", "0x+000000000000000000000000000000000000001", false},
+		{"missing prefix", "0123456789abcdef0123456789abcdef01234567", false},
+		{"uppercase prefix", "0X0123456789abcdef0123456789abcdef01234567", false},
+		{"too short", "0x0123456789abcdef0123456789abcdef0123456", false},
+		{"too long", "0x0123456789abcdef0123456789abcdef012345678", false},
+		{"non-hex", "0x0123456789abcdef0123456789abcdef0123456g", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ValidAddress(tc.in); got != tc.want {
+				t.Fatalf("ValidAddress(%q) = %v, want %v", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestQuantity(t *testing.T) {
+	valid := []struct {
+		in   string
+		want int64
+	}{
+		{"0x0", 0},
+		{"0x1a", 0x1a},
+		{"0x1A", 0x1a},
+	}
+	for _, tc := range valid {
+		got, err := Quantity(tc.in)
+		if err != nil || got.Int64() != tc.want {
+			t.Fatalf("Quantity(%q) = (%v, %v), want (%d, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	invalid := []string{"", "0x", "1", "0X1", "0x+1", "0x-0", "0x-1", "0x+0", "0x1g", "0x1_0", "0x 1"}
+	for _, in := range invalid {
+		if got, err := Quantity(in); err == nil {
+			t.Fatalf("Quantity(%q) = %v, want error", in, got)
+		}
+	}
+}
+
+func testApproveCalldata(spender, amountHex64 string) string {
+	return "0x095ea7b3" + strings.Repeat("0", 24) + spender[2:] + amountHex64
+}
+
+func resetSwapIntent() journal.OnchainIntent {
+	return journal.OnchainIntent{
+		ID: "test-swap-reset", Kind: "swap", ChainID: 42161, Sender: agent, Recipient: agent, Token: usdc, Amount: "0xf4240",
+		Templates: []journal.OnchainTemplate{
+			{ChainID: 42161, To: usdc, Value: "0x0", Data: testApproveCalldata(router, strings.Repeat("0", 64))},
+			{ChainID: 42161, To: usdc, Value: "0x0", Data: testApproveCalldata(router, strings.Repeat("0", 58)+"0f4240"), Token: usdc, Amount: "0xf4240"},
+			{ChainID: 42161, To: router, Value: "0x0", Data: "0x48430c16cafe", Token: usdc, Amount: "0xf4240", Spender: router},
+		},
+	}
+}
+
+func TestSequentialZeroResetApproveThenTradeAndResume(t *testing.T) {
+	ok := true
+	for _, start := range []int{0, 1, 2} {
+		in := resetSwapIntent()
+		j := &fakeJournal{state: "sending"}
+		// Start with a non-zero allowance that even covers amount: 3-template
+		// sequential routes must not use single-step SkipApproval.
+		allowance := big.NewInt(1000000)
+		s := &fakeSender{send: func() (string, error) { return hash, nil }}
+		x := Executor{RPC: fakeRPC{gas: big.NewInt(10000000), allowance: allowance, receipt: func() (*bool, error) { return &ok, nil }}, Sender: s, Journal: j}
+		if err := x.ExecuteSequential(context.Background(), in, start); err != nil {
+			t.Fatalf("start=%d: %v", start, err)
+		}
+		if s.calls != 3-start || j.state != "confirmed" || len(j.hashes) != 3-start || j.skipped {
+			t.Fatalf("start=%d calls=%d state=%s hashes=%v skipped=%v", start, s.calls, j.state, j.hashes, j.skipped)
+		}
+	}
+
+	// Bridge 3-template intent with trade token/spender/amount backfilled from Templates[1].
+	in := resetSwapIntent()
+	in.Kind = "bridge"
+	in.Amount = "1000000"
+	in.Templates[2].Token, in.Templates[2].Spender, in.Templates[2].Amount = "", "", ""
+	j := &fakeJournal{state: "sending"}
+	allowance := big.NewInt(0)
+	s := &fakeSender{send: func() (string, error) {
+		allowance.SetInt64(1000000)
+		return hash, nil
+	}}
+	x := Executor{RPC: fakeRPC{gas: big.NewInt(10000000), allowance: allowance, receipt: func() (*bool, error) { return &ok, nil }}, Sender: s, Journal: j}
+	if err := x.ExecuteSequential(context.Background(), in, 0); err != nil {
+		t.Fatalf("bridge 3-template: %v", err)
+	}
+	if s.calls != 3 || j.state != "confirmed" || len(j.hashes) != 3 {
+		t.Fatalf("bridge calls=%d state=%s hashes=%v", s.calls, j.state, j.hashes)
+	}
+}
+
+func TestSequentialRejectsInvalidThreeTemplateShapes(t *testing.T) {
+	otherToken := "0x5555555555555555555555555555555555555555"
+	otherSpender := "0x6666666666666666666666666666666666666666"
+	cases := map[string]func(*journal.OnchainIntent){
+		"wrong reset amount": func(in *journal.OnchainIntent) {
+			in.Templates[0].Data = testApproveCalldata(router, strings.Repeat("0", 63)+"1")
+		},
+		"wrong reset spender": func(in *journal.OnchainIntent) {
+			in.Templates[0].Data = testApproveCalldata(otherSpender, strings.Repeat("0", 64))
+		},
+		"wrong reset token": func(in *journal.OnchainIntent) {
+			in.Templates[0].To = otherToken
+		},
+		"wrong order": func(in *journal.OnchainIntent) {
+			in.Templates[0], in.Templates[1] = in.Templates[1], in.Templates[0]
+		},
+		"bridge exact amount mismatch": func(in *journal.OnchainIntent) {
+			in.Kind = "bridge"
+			in.Amount = "999999"
+		},
+		"four templates": func(in *journal.OnchainIntent) {
+			in.Templates = append([]journal.OnchainTemplate{in.Templates[0]}, in.Templates...)
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := resetSwapIntent()
+			mutate(&in)
+			j := &fakeJournal{state: "sending"}
+			s := &fakeSender{send: func() (string, error) { return hash, nil }}
+			x := Executor{RPC: fakeRPC{gas: big.NewInt(10000000)}, Sender: s, Journal: j}
+			err := x.ExecuteSequential(context.Background(), in, 0)
+			if !errors.Is(err, ErrNotBroadcast) || j.state != "failed" || s.calls != 0 {
+				t.Fatalf("start=0: err=%v state=%s calls=%d", err, j.state, s.calls)
+			}
+
+			j2 := &fakeJournal{state: "sending"}
+			x2 := Executor{RPC: fakeRPC{gas: big.NewInt(10000000)}, Sender: s, Journal: j2}
+			if err := x2.ExecuteSequential(context.Background(), in, 1); !errors.Is(err, ErrUnknown) || s.calls != 0 {
+				t.Fatalf("start=1: err=%v calls=%d", err, s.calls)
+			}
+		})
+	}
+}
+
+func TestExecuteBatchHandlesThreeTemplates(t *testing.T) {
+	in := resetSwapIntent()
+	ok := true
+	j := &fakeJournal{state: "sending"}
+	b := &fakeBatch{
+		latest: 5, pending: 5, afterSendMined: true,
+		send:  func() (string, error) { return "batch-3-id", nil },
+		mined: &ChainTx{Hash: hash, From: agent, To: agent, Input: kernelInput(in), Nonce: 5},
+	}
+	x := Executor{RPC: fakeRPC{gas: big.NewInt(1 << 40), receipt: func() (*bool, error) { return &ok, nil }}, Journal: j, Poll: time.Millisecond}
+	if err := x.ExecuteBatch(context.Background(), in, b, b); err != nil {
+		t.Fatal(err)
+	}
+	if b.sends != 1 || j.state != "confirmed" || strings.Join(j.hashes, ",") != hash {
+		t.Fatalf("sends=%d state=%s hashes=%v", b.sends, j.state, j.hashes)
+	}
+}
+
+func TestEstimateThreeTemplateUsesApprovalFallback(t *testing.T) {
+	in := resetSwapIntent()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string           `json:"method"`
+			Params []map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "eth_chainId":
+			fmt.Fprint(w, `{"result":"0xa4b1"}`)
+		case "eth_gasPrice":
+			fmt.Fprint(w, `{"result":"0x1"}`)
+		case "eth_feeHistory":
+			fmt.Fprint(w, `{"error":{"message":"unsupported"}}`)
+		case "eth_estimateGas":
+			// Step 0 (approve(0)) succeeds; step 1 (approve(amount)) and step 2 (trade) revert.
+			if req.Params[0]["data"] == in.Templates[0].Data {
+				fmt.Fprint(w, `{"result":"0x64"}`)
+				return
+			}
+			fmt.Fprint(w, `{"error":{"message":"execution reverted"}}`)
+		default:
+			t.Errorf("unexpected RPC method %s", req.Method)
+		}
+	}))
+	defer server.Close()
+	rpc := HTTPRPC{Client: server.Client(), Getenv: func(string) string { return server.URL }}
+	reserve, err := rpc.Estimate(context.Background(), 42161, agent, in.Templates)
+	if err != nil {
+		t.Fatalf("Estimate failed: %v", err)
+	}
+	// 130% of 100 (approve(0)) + 130% of dependentApprovalGas (approve(amount)) + 130% of dependentStepGas (trade), at 1 wei/gas.
+	want := int64(130 + dependentApprovalGas*13/10 + dependentStepGas*13/10)
+	if reserve.Int64() != want {
+		t.Fatalf("reserve = %s, want %d", reserve, want)
 	}
 }

@@ -163,8 +163,18 @@ func approvalInteger(v any) (*big.Int, error) {
 
 // intentApprovals encodes only the backend's approval calls, never an intent trade.
 // The Permit2 approve overload is approve(address,address,uint160,uint48).
-func intentApprovals(ctx context.Context, rpc onchain.HTTPRPC, chain uint64, owner string, approvals []*v2.ApprovalPayloadV2) ([]journal.OnchainTemplate, error) {
+func intentApprovals(ctx context.Context, rpc onchain.HTTPRPC, chain uint64, owner, inputToken string, approvals []*v2.ApprovalPayloadV2) ([]journal.OnchainTemplate, error) {
+	if len(approvals) > 0 {
+		if strings.EqualFold(inputToken, "native") {
+			return nil, errors.New("native input must not have intent approvals")
+		}
+		if !onchain.ValidAddress(inputToken) {
+			return nil, errors.New("invalid intent input token")
+		}
+	}
 	var templates []journal.OnchainTemplate
+	type approvalPair struct{ token, spender string }
+	reset := map[approvalPair]bool{}
 	word := func(n *big.Int) string { return fmt.Sprintf("%064x", n) }
 	addressWord := func(s string) string { return strings.Repeat("0", 24) + strings.ToLower(s[2:]) }
 	for _, ap := range approvals {
@@ -183,6 +193,9 @@ func intentApprovals(ctx context.Context, rpc onchain.HTTPRPC, chain uint64, own
 		var data string
 		switch ap.Type {
 		case v2.ApprovalType_APPROVAL_TYPE_ERC20:
+			if !strings.EqualFold(ap.To, inputToken) {
+				return nil, errors.New("ERC20 intent approval token differs from prepared input")
+			}
 			if len(ap.Args) > 0 && (len(ap.Args) != 2 || ap.Args[0] != "spender" || ap.Args[1] != "amount") {
 				return nil, errors.New("unexpected ERC20 approve arguments")
 			}
@@ -190,14 +203,30 @@ func intentApprovals(ctx context.Context, rpc onchain.HTTPRPC, chain uint64, own
 			if err != nil {
 				return nil, err
 			}
-			if allowance.Cmp(amount) >= 0 {
-				continue
+			key := approvalPair{strings.ToLower(ap.To), strings.ToLower(spender)}
+			if amount.Sign() == 0 {
+				if allowance.Sign() == 0 || reset[key] {
+					continue
+				}
+				reset[key] = true
+			} else {
+				if !reset[key] && allowance.Cmp(amount) >= 0 {
+					continue
+				}
+				if !reset[key] && allowance.Sign() > 0 && allowance.Cmp(amount) < 0 {
+					resetData := "0x095ea7b3" + addressWord(spender) + strings.Repeat("0", 64)
+					templates = append(templates, journal.OnchainTemplate{ChainID: chain, To: ap.To, Value: "0x0", Data: resetData})
+					reset[key] = true
+				}
 			}
 			data = "0x095ea7b3" + addressWord(spender) + word(amount)
 		case v2.ApprovalType_APPROVAL_TYPE_PERMIT2:
 			token, _ := values["token"].(string)
 			if !onchain.ValidAddress(token) {
 				return nil, errors.New("invalid Permit2 approval token")
+			}
+			if !strings.EqualFold(token, inputToken) {
+				return nil, errors.New("Permit2 intent approval token differs from prepared input")
 			}
 			expiration, err := approvalInteger(values["expiration"])
 			if err != nil {

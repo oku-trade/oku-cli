@@ -107,3 +107,11 @@ func TestFundsToolsExposedAndGated(t *testing.T) {
 		t.Error("auth login must never be a tool")
 	}
 }
+
+func TestAllowlistsDisjoint(t *testing.T) {
+	for path, ok := range readTools {
+		if ok && mutationTools[path] {
+			t.Errorf("%q is in both readTools and mutationTools", path)
+		}
+	}
+}

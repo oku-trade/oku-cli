@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"strings"
 	"time"
 
@@ -35,6 +37,9 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 	e.setTelemetryRoute(r.Route)
 	if r.Kind != kind || !strings.EqualFold(r.Sender, w.agent) || r.Digest != str(e, "digest") || r.State != "prepared" && !(r.State == "sending" && r.ExecutionMode == "sequential" && r.StepIndex > 0 && !r.StepInFlight) {
 		return nil, output.Errorf(output.CodeIntentState, "intent, agent, digest or prepared state mismatch; never retry an unresolved submission")
+	}
+	if isHyperliquidBridge2(r.Recipient) {
+		return nil, output.Errorf(output.CodePayloadMismatch, "recipient cannot be the Hyperliquid deposit contract")
 	}
 	expires, err := time.Parse(time.RFC3339Nano, r.ExpiresAt)
 	if r.State == "prepared" && (err != nil || !a.Now().Before(expires)) {
@@ -106,7 +111,7 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 		}
 		min = quote.MinAmountOutRaw
 		if !r.Intent && min == "" {
-			derived, e := swapMinOut(quote)
+			derived, e := swapMinOut(quote, 30_000)
 			if e != nil {
 				return nil, output.Wrap(output.CodePayloadMismatch, e, "swap quote minimum output")
 			}
@@ -156,7 +161,7 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 	}
 	var templates []journal.OnchainTemplate
 	if r.Intent {
-		templates, err = intentApprovals(ctx, a.httpRPC(), r.ChainID, w.agent, approvals)
+		templates, err = intentApprovals(ctx, a.httpRPC(), r.ChainID, w.agent, r.Token, approvals)
 	} else if kind == "bridge" {
 		if !bridgeInfo(info.Info) || !onchain.ValidAddress(routeTarget(info.Info)) {
 			return nil, output.Errorf(output.CodePayloadMismatch, "refusing unverified bridge execution target or shape")
@@ -174,6 +179,18 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 			return nil, output.Wrap(output.CodeUpstream, cerr, "route target code check")
 		} else if !hasCode {
 			return nil, output.Errorf(output.CodePayloadMismatch, "no OkuRouter contract at %s on chain %d", r.Target, r.ChainID)
+		}
+	}
+	rpc := a.httpRPC()
+	batchAllowed := false
+	if !r.Intent && len(templates) > 1 {
+		batchAllowed, err = onchain.BatchAllowed(ctx, rpc, r.ChainID, w.agent)
+		if err != nil {
+			return nil, output.Wrap(output.CodeUpstream, err, "execution capability check")
+		}
+		templates, err = prependZeroResetApproval(ctx, rpc, r.ChainID, w.agent, templates, batchAllowed)
+		if err != nil {
+			return nil, output.Wrap(output.CodeUpstream, err, "allowance check")
 		}
 	}
 	pc, err := e.privyClient(w.profile)
@@ -217,26 +234,14 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 	// timeout; individual RPC and Privy calls keep their own HTTP timeouts.
 	execCtx, execCancel := context.WithTimeout(e.ctx, a.execBudget(r.ChainID, len(templates)))
 	defer execCancel()
-	rpc := a.httpRPC()
 	executor := onchain.Executor{Getenv: a.Getenv, RPC: rpc, Sender: ps, Journal: j, WalletID: s.md.PrivyWalletID}
 	mode := "sequential"
 	if len(executing.Templates) > 1 {
-		var allowed bool
-		allowed, err = onchain.BatchAllowed(execCtx, rpc, executing.ChainID, executing.Sender)
-		if err != nil {
-			if closeErr := j.AdvanceOnchain(r.ID, "sending", "failed", ""); closeErr != nil {
-				return nil, executionError(onchain.ErrUnknown, kind, r.ChainID, r.Token)
-			}
-			return nil, output.Wrap(output.CodeUpstream, err, "execution capability check")
+		if batchAllowed {
+			mode = "batch"
 		}
-		if err == nil {
-			if allowed {
-				mode = "batch"
-			}
-			err = j.SetExecutionMode(r.ID, mode)
-		}
-		if err == nil {
-			if allowed {
+		if err = j.SetExecutionMode(r.ID, mode); err == nil {
+			if batchAllowed {
 				err = executor.ExecuteBatch(execCtx, executing, ps, rpc)
 			} else {
 				err = executor.ExecuteSequential(execCtx, executing, 0)
@@ -268,6 +273,51 @@ func (a *App) cmdRouteSubmit(e *env, kind string) (*result, error) {
 		_ = err // confirmed source hash is durable; status may reconcile backend separately.
 	}
 	return submittedRecord(r, preparedDigest), nil
+}
+
+// prependZeroResetApproval checks whether a single ERC-20 approval preceding a
+// trade would overwrite a nonzero existing allowance. Tokens like Ethereum USDT
+// revert approve(spender, amount) for ANY nonzero allowance unless it is first
+// reset to zero. In batch mode, ExecuteBatch always executes the approval call,
+// so any allowance > 0 (including allowance >= amount) gets a preceding
+// approve(spender, 0). In sequential mode, ExecuteSequential skips covered
+// approvals (allowance >= amount), so only partial allowances (0 < allowance <
+// amount) need a preceding reset.
+func prependZeroResetApproval(ctx context.Context, rpc onchain.HTTPRPC, chain uint64, owner string, templates []journal.OnchainTemplate, batchMode bool) ([]journal.OnchainTemplate, error) {
+	if len(templates) != 2 {
+		return templates, nil
+	}
+	ap := templates[0]
+	if !onchain.ValidAddress(ap.To) || len(ap.Data) != 138 || !strings.HasPrefix(strings.ToLower(ap.Data), "0x095ea7b3") {
+		return templates, nil
+	}
+	rawArgs, err := hex.DecodeString(ap.Data[10:])
+	if err != nil || len(rawArgs) != 64 {
+		return templates, nil
+	}
+	spender := "0x" + ap.Data[34:74]
+	if !onchain.ValidAddress(spender) {
+		return templates, nil
+	}
+	amount := new(big.Int).SetBytes(rawArgs[32:64])
+	if amount.Sign() <= 0 {
+		return templates, nil
+	}
+	allowanceData := "0xdd62ed3e" + strings.Repeat("0", 24) + strings.ToLower(owner[2:]) + strings.Repeat("0", 24) + strings.ToLower(spender[2:])
+	allowance, err := rpc.Call(ctx, chain, ap.To, allowanceData)
+	if err != nil {
+		return nil, err
+	}
+	if allowance.Sign() <= 0 || (!batchMode && allowance.Cmp(amount) >= 0) {
+		return templates, nil
+	}
+	resetData := "0x095ea7b3" + strings.Repeat("0", 24) + strings.ToLower(spender[2:]) + strings.Repeat("0", 64)
+	reset := journal.OnchainTemplate{ChainID: chain, To: ap.To, Value: "0x0", Data: resetData}
+	if ap.Token != "" {
+		reset.Token = ap.Token
+		reset.Amount = "0x0"
+	}
+	return append([]journal.OnchainTemplate{reset}, templates...), nil
 }
 
 // A confirmed first step is a durable resume boundary. Reuse the sealed
